@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stickers">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f6f7f9">
+<title>Sticker Browser</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="searchrow">
+    <input id="q" type="search" placeholder="Search stickers" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search stickers">
+    <button id="qclear" class="icon" aria-label="Clear search" hidden>✕</button>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button data-tab="browse" class="on">Browse</button>
+    <button data-tab="fav">★ Favs</button>
+    <button data-tab="recent">Recent</button>
+    <button data-tab="lib" aria-label="Library and settings">⚙</button>
+  </nav>
+  <div id="crumbs" class="crumbs"></div>
+</header>
+
+<main id="main" tabindex="-1"></main>
+
+<section id="detail" hidden aria-label="Selected sticker">
+  <div class="dimg"><img id="dimg" alt=""></div>
+  <div class="dinfo">
+    <div id="dname" class="dname"></div>
+    <div id="dpath" class="dpath"></div>
+    <div class="dbtns">
+      <button id="copy" class="primary">Copy image</button>
+      <button id="fav" class="icon big" aria-label="Favourite">☆</button>
+      <button id="share" class="icon big" aria-label="Share or save image">⇪</button>
+      <button id="dclose" class="icon big" aria-label="Close">✕</button>
+    </div>
+  </div>
+</section>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="zip.js"></script>
+<script src="db.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
