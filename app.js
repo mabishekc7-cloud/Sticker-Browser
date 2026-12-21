@@ -264,7 +264,7 @@ function fmtMB(b) { return b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).t
 async function renderLib() {
   const w = el('div', { class: 'lib' }); main.append(w);
   const imp = el('section', {}, el('h2', {}, 'Import a sticker pack'),
-    el('p', {}, 'Pick a pack .zip from Files (iCloud Drive, OneDrive, Downloads). Importing a newer copy of the same pack updates it and keeps your favourites.'));
+    el('p', {}, 'Pick any sticker .zip from Files: a Goodnotes sticker ZIP (folders of PNGs, or a bundle of ZIPs) or a prepared pack. Importing a newer copy of the same ZIP updates it and keeps your favourites.'));
   const fileIn = el('input', { type: 'file', accept: '.zip,application/zip', hidden: true });
   fileIn.addEventListener('change', () => { if (fileIn.files[0]) previewImport(fileIn.files[0], imp); fileIn.value = ''; });
   imp.append(fileIn, el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => fileIn.click() }, 'Choose pack…')));
@@ -347,21 +347,33 @@ async function previewImport(file, box) {
   let z, m;
   try {
     z = await Zip.open(file);
+    if (!z.entries.has('pack.json')) {
+      m = await plainManifest(z, file.name, out);
+    } else {
     m = JSON.parse(await z.text('pack.json'));
     if (m.format !== 'sticker-pack' || !Array.isArray(m.records)) throw new Error('pack.json is not a sticker pack');
     for (const r of m.records) {
       if (!r.id || !r.label || !Array.isArray(r.path) || !z.entries.has(r.img) || !z.entries.has(r.th)) throw new Error('bad record ' + (r.id || '?'));
+      r._z = z;
     }
+    }
+    if (!m.records.length) throw new Error('no PNG stickers found inside');
   } catch (e) { out.textContent = ''; out.append(el('p', { class: 'warn' }, 'Cannot use this file: ' + e.message)); return; }
   const old = new Map(S.recs.filter(r => r.pack === m.packId).map(r => [r.id, r]));
   const clash = m.records.filter(r => S.byId.has(r.id) && S.byId.get(r.id).pack !== m.packId);
   const fresh = m.records.filter(r => !old.has(r.id) && !clash.includes(r));
-  const changed = m.records.filter(r => old.has(r.id) && old.get(r.id).sha256 !== r.sha256);
-  const same = m.records.filter(r => old.has(r.id) && old.get(r.id).sha256 === r.sha256);
+  const fp = r => m.plain ? 'b' + r.bytes : r.sha256, ofp = o => m.plain ? 'b' + o.bytes : o.sha256;
+  const changed = m.records.filter(r => old.has(r.id) && ofp(old.get(r.id)) !== fp(r));
+  const same = m.records.filter(r => old.has(r.id) && ofp(old.get(r.id)) === fp(r));
   const gone = [...old.keys()].filter(id => !m.records.some(r => r.id === id));
   const need = [...fresh, ...changed].reduce((a, r) => a + r.bytes, 0);
   out.textContent = '';
-  out.append(el('p', {}, el('b', {}, m.name), ` · ${m.count} stickers · ${fmtMB(m.bytes)}`));
+  out.append(el('p', {}, el('b', {}, m.name), ` · ${m.count} stickers · ${fmtMB(m.bytes)}` + (m.plain ? ' · plain sticker ZIP' : '')));
+  let rootIn = null;
+  if (m.plain) {
+    rootIn = el('input', { type: 'text', value: m.root, style: 'width:100%;min-height:40px;font-size:15px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)' });
+    out.append(el('p', {}, 'Put it in this folder (use / for sub-folders, e.g. Histopathology/IHC/Cell type):'), rootIn);
+  }
   out.append(el('p', {}, `New ${fresh.length} · updated ${changed.length} · unchanged ${same.length}` +
     (gone.length ? ` · ${gone.length} no longer in this pack (will be removed)` : '') + ` · needs about ${fmtMB(need * 1.15)}`));
   if (clash.length) out.append(el('p', { class: 'warn' }, `${clash.length} sticker ids already belong to another pack and will be skipped (e.g. ${clash.slice(0, 3).map(r => r.id).join(', ')}).`));
@@ -372,6 +384,7 @@ async function previewImport(file, box) {
   out.append(el('div', { class: 'row' }, go, stop), bar, stat);
   go.addEventListener('click', async () => {
     go.disabled = true;
+    if (rootIn) { const root = rootIn.value.split('/').map(s => s.trim()).filter(Boolean); for (const r of m.records) r.path = root.concat(r.sub); }
     if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch (e) {} }
     const todo = [...fresh, ...changed];
     let done = 0, bad = [];
@@ -390,13 +403,14 @@ async function previewImport(file, box) {
       const items = [];
       for (const r of todo.slice(i, i + 8)) {
         try {
-          const ib = await z.blob(r.img, 'image/png');
+          const ib = await r._z.blob(r.img, 'image/png');
           const buf = await ib.arrayBuffer();
           const sig = new Uint8Array(buf, 0, 8);
           if (!PNG_SIG.every((v, k) => sig[k] === v)) throw new Error('not a PNG');
           const h = await sha256hex(buf);
-          if (h && r.sha256 && h !== r.sha256) throw new Error('checksum mismatch');
-          const tb = await z.blob(r.th, 'image/webp');
+          if (h && r.sha256 && !m.plain && h !== r.sha256) throw new Error('checksum mismatch');
+          if (m.plain && h) r.sha256 = h;
+          const tb = m.plain ? await makeThumb(ib) : await r._z.blob(r.th, 'image/webp');
           items.push({ rec: recOf(r, m.packId), img: ib, th: tb });
         } catch (e) { bad.push(r.id + ': ' + e.message); }
       }
@@ -419,13 +433,56 @@ async function previewImport(file, box) {
     toast(cancel ? 'Import cancelled' : 'Import finished');
   });
 }
+
+function cleanName(n) {
+  return n.replace(/\.zip$/i, '').replace(/\s*\(\d{4}-\d{2}-\d{2}\)(\(\d+\))?/g, '').replace(/\s*\(\d+\)$/, '')
+    .replace(/,\s*\d+\s+(stickers?|structures?)\b.*$/i, '').replace(/^IHC Sets? - /, '').trim();
+}
+const ID_RE = /^([A-Za-z]+(?:-[A-Za-z0-9]+)*?-[A-Za-z]?\d+[A-Za-z]?)_(.+)$/;
+// A plain ZIP of PNG stickers (optionally containing more ZIPs, e.g. a bundle).
+async function plainManifest(z, fileName, out) {
+  const packId = 'zip-' + norm(cleanName(fileName)).replace(/ /g, '-');
+  const recs = [];
+  async function walk(zz, sub) {
+    for (const [name, e] of zz.entries) {
+      if (name.endsWith('/') || name.split('/').some(p => p.startsWith('.') || p.startsWith('__MACOSX'))) continue;
+      if (/\.zip$/i.test(name)) {
+        out.lastChild.textContent = 'Opening ' + name + '…';
+        const inner = await Zip.open(await zz.blob(name, 'application/zip'));
+        await walk(inner, sub.concat(cleanName(name.split('/').pop())));
+        continue;
+      }
+      if (!/\.png$/i.test(name)) continue;
+      const parts = name.split('/'); const stem = parts.pop().replace(/\.png$/i, '');
+      const mm = ID_RE.exec(stem);
+      const label = (mm ? mm[2] : stem).replace(/_/g, ' ').trim();
+      const subPath = sub.concat(parts);
+      recs.push({ id: packId + '/' + subPath.concat(stem).join('/'), label, sub: subPath, path: [],
+        aliases: mm ? [mm[1]] : [], img: name, th: null, sha256: 'size:' + e.usize, bytes: e.usize, _z: zz });
+    }
+  }
+  await walk(z, []);
+  const cn = cleanName(fileName); const root = cn.charAt(0).toUpperCase() + cn.slice(1);
+  for (const r of recs) r.path = [root].concat(r.sub);
+  return { format: 'sticker-pack', plain: true, packId, name: root, root, created: null,
+    count: recs.length, bytes: recs.reduce((a, r) => a + r.bytes, 0), records: recs };
+}
+async function makeThumb(blob) {
+  const bmp = await createImageBitmap(blob);
+  const k = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close && bmp.close();
+  return await new Promise(ok => c.toBlob(ok, 'image/png'));
+}
 function recOf(r, pack) {
   return { id: r.id, label: r.label, path: r.path, aliases: r.aliases || [], tags: r.tags || [], pack,
     sha256: r.sha256, w: r.w, h: r.h, bytes: r.bytes };
 }
 
 // ---------- boot ----------
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);

@@ -9,7 +9,8 @@ Usage:
       --src "D:/stickers/Signs and Symptoms=>Clinical findings/Symptoms and signs" \
       [--src "other/folder=>Some/Path"] [--index Sticker_Index.csv] [--thumb 256]
 
-Each --src is  <folder>=><folder path shown in the app>. Sub-folders inside
+Each --src is  <folder>=><folder path shown in the app>[=><id prefix>]
+(an id prefix keeps two sets that reuse the same sticker ids apart). Sub-folders inside
 <folder> become sub-folders in the app. A file named "ABC-001_SOME_LABEL.png"
 gets id ABC-001 and label "SOME LABEL". --index (CSV with id,label columns)
 overrides labels. Pack id = slug of --name; importing a pack with the same id
@@ -27,8 +28,8 @@ def slug(s):
 def parse_name(stem):
     m = ID_RE.match(stem)
     if m:
-        return m.group(1), m.group(2).replace('_', ' ').strip()
-    return None, stem.replace('_', ' ').strip()
+        return m.group(1), m.group(2).replace('__', ' · ').replace('_', ' ').strip()
+    return None, stem.replace('__', ' · ').replace('_', ' ').strip()
 
 def alpha_info(im):
     if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
@@ -64,7 +65,8 @@ def main():
     out = Path(a.out)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_STORED, allowZip64=False) as z:
         for spec in a.src:
-            folder, _, prefix = spec.partition('=>')
+            folder, _, rest = spec.partition('=>')
+            prefix, _, idpre = rest.partition('=>')
             root = Path(folder)
             if not root.is_dir():
                 sys.exit(f'Not a folder: {root}')
@@ -82,6 +84,8 @@ def main():
                     problems.append(f'no transparent pixels: {p}')
                 sid, label = parse_name(p.stem)
                 rid = sid or slug('/'.join(([p.parent.name] if p.parent != root else base[-1:]) + [p.stem]))
+                if idpre:
+                    rid = idpre + ':' + rid
                 if rid in seen:
                     problems.append(f'duplicate id {rid}: {p} (kept first)'); continue
                 seen.add(rid)
@@ -94,7 +98,7 @@ def main():
                 recs.append({
                     'id': rid, 'label': label,
                     'path': base + list(p.relative_to(root).parent.parts),
-                    'aliases': aliases.get(rid, []),
+                    'aliases': aliases.get(rid, []) + ([sid] if sid and sid != rid else []),
                     'img': f'img/{fn}.png', 'th': f'th/{fn}.webp',
                     'sha256': hashlib.sha256(raw).hexdigest(),
                     'w': im.width, 'h': im.height, 'bytes': len(raw),
