@@ -325,7 +325,22 @@ async function renderLib() {
     el('button', { onclick: exportBackup }, 'Save backup'),
     el('button', { onclick: () => rin.click() }, 'Restore backup…')));
   w.append(bk);
+  const upd = el('section', {}, el('h2', {}, 'App version ' + VERSION),
+    el('p', {}, 'Updates never touch your stickers or favourites.'),
+    el('div', { class: 'row' }, el('button', { onclick: forceUpdate }, 'Check for update')));
+  w.append(upd);
   w.append(el('p', { class: 'sub' }, 'Sticker Browser v' + VERSION + ' · works offline · nothing leaves this iPad'));
+}
+
+async function forceUpdate() {
+  if (!navigator.onLine) { toast('You are offline. Connect to the internet and try again.', true); return; }
+  toast('Checking for update…');
+  try {
+    const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+    for (const r of regs) { try { await r.update(); } catch (e) {} await r.unregister(); }
+    if (window.caches) for (const k of await caches.keys()) if (k.startsWith('sb-shell-')) await caches.delete(k);
+  } catch (e) {}
+  location.replace(location.pathname + '?u=' + Date.now());
 }
 async function exportBackup() {
   const j = { format: 'sticker-browser-backup', version: 1, saved: new Date().toISOString(), favs: S.favs, recents: S.recents, settings: S.settings };
@@ -482,7 +497,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);
