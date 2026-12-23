@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WHO page regrouper
 // @namespace    who-regroup
-// @version      0.1.1
+// @version      0.1.2
 // @description  Rearranges the open WHO tumour page into small labelled groups, word for word. Nothing is saved or sent.
 // @match        https://tumourclassification.iarc.who.int/*
 // @run-at       document-idle
@@ -203,7 +203,7 @@ const Engine = (() => {
 (() => {
   if (typeof document === 'undefined' || window.top !== window || window.__whoRegroup) return;
   window.__whoRegroup = true;
-  const VERSION = '0.1.1';
+  const VERSION = '0.1.2';
   // Corrections Claude has built in: {'/chaptercontent/45/38': {'Histopathology|7': ['nuc', fingerprint]}}
   const BUILTIN = {};
   const ATOMIC = 'table,img,svg,figure,video,canvas,iframe,object,button,input,select,textarea';
@@ -354,7 +354,7 @@ const Engine = (() => {
         p.items.forEach(it => { if (it.whole) { wholes.push(it); return; } if (!g.has(it.g)) g.set(it.g, []); g.get(it.g).push(it); });
         // "Other" always last, everything else in the order WHO first mentions it
         const keys = [...g.keys()].sort((a, b) => (a === 'other') - (b === 'other'));
-        keys.forEach(k => { const its = g.get(k), L = its[0].label; const e = h('div', 'gr f-' + its[0].fam + (L ? '' : ' nol')); if (L) e.append(h('div', 'lb', L)); const l = h('div', 'ls'); its.forEach(i => l.append(line(i))); e.append(l); se.append(e); });
+        keys.forEach(k => { const its = g.get(k), L = its[0].label; const e = h('div', 'gr f-' + its[0].fam + (L ? '' : ' nol')); if (L) { const lb = h('div', 'lb'); lb.append(h('span', '', L)); e.append(lb); } const l = h('div', 'ls'); its.forEach(i => l.append(line(i))); e.append(l); se.append(e); });
         wholes.forEach(it => { const w = h('div', 'wh'); w.dataset.o = it.b.order; if (it.b.type === 'whole') w.append(cloneWhole(it.b.nodes[0])); else w.append(cloneStretch(it.b.nodes, 0, it.b.text.length)); se.append(w); });
       });
       if (se.childNodes.length) box.append(se);
@@ -511,6 +511,7 @@ h2 *,h3 *,.wh h1,.wh h2,.wh h3,.wh h4{margin:0}
 .r,.r *{color:#7b878d;font-size:.86em}.r a,a .r{color:#7b878d!important}
 .noref .r{display:none}
 h2{scroll-margin-top:var(--bar,60px)}
+.lb span{display:block;position:sticky;top:calc(var(--bar,60px) + 4px)}
 `;
 
   document.addEventListener('click', e => {

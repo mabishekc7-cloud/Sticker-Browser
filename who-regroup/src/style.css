@@ -47,3 +47,4 @@ h2 *,h3 *,.wh h1,.wh h2,.wh h3,.wh h4{margin:0}
 .r,.r *{color:#7b878d;font-size:.86em}.r a,a .r{color:#7b878d!important}
 .noref .r{display:none}
 h2{scroll-margin-top:var(--bar,60px)}
+.lb span{display:block;position:sticky;top:calc(var(--bar,60px) + 4px)}

@@ -153,7 +153,7 @@
         p.items.forEach(it => { if (it.whole) { wholes.push(it); return; } if (!g.has(it.g)) g.set(it.g, []); g.get(it.g).push(it); });
         // "Other" always last, everything else in the order WHO first mentions it
         const keys = [...g.keys()].sort((a, b) => (a === 'other') - (b === 'other'));
-        keys.forEach(k => { const its = g.get(k), L = its[0].label; const e = h('div', 'gr f-' + its[0].fam + (L ? '' : ' nol')); if (L) e.append(h('div', 'lb', L)); const l = h('div', 'ls'); its.forEach(i => l.append(line(i))); e.append(l); se.append(e); });
+        keys.forEach(k => { const its = g.get(k), L = its[0].label; const e = h('div', 'gr f-' + its[0].fam + (L ? '' : ' nol')); if (L) { const lb = h('div', 'lb'); lb.append(h('span', '', L)); e.append(lb); } const l = h('div', 'ls'); its.forEach(i => l.append(line(i))); e.append(l); se.append(e); });
         wholes.forEach(it => { const w = h('div', 'wh'); w.dataset.o = it.b.order; if (it.b.type === 'whole') w.append(cloneWhole(it.b.nodes[0])); else w.append(cloneStretch(it.b.nodes, 0, it.b.text.length)); se.append(w); });
       });
       if (se.childNodes.length) box.append(se);
