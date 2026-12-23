@@ -205,18 +205,18 @@
     } finally { busy = false; }
   }
   function show(f) {
-    const sc = f.root.parentElement.closest('.scrollRow') || document.scrollingElement, keep = host && host.isConnected ? sc.scrollTop : null;
+    const keep = host && host.isConnected ? host.scrollTop : null;
     const root = f.root, m = model(root, f.hs), box = draw(m), p = prove(m, box);
     if (!host) mount();
     state = { root, m, p, f }; cur = page(); fab.remove();
     root.before(host); body.replaceChildren(p.ok ? box : h('div', 'bad', 'The check failed (' + p.why + '), so this page is left exactly as WHO shows it. Tell Claude the page address.'));
-    toolbar(m, p); body.style.setProperty('--bar', bar.offsetHeight + 8 + 'px'); setOriginal(!p.ok);
-    if (keep !== null) sc.scrollTop = keep;
+    toolbar(m, p);  setOriginal(!p.ok); body.style.setProperty('--bar', bar.offsetHeight + 6 + 'px');
+    if (keep !== null) host.scrollTop = keep; else if (p.ok) host.scrollIntoView({ block: 'start' });
     if (watcher) watcher.disconnect(); let t; const size = stamp(root);
     watcher = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => { if (page() !== cur || !root.isConnected) return; if (stamp(root) !== size) { const g = findRoot(); if (g && g.root) show(g); } }, 600); });
     watcher.observe(root, { childList: true, characterData: true, subtree: true });
   }
-  function setOriginal(v) { orig = v; if (!state) return; state.root.style.display = v ? '' : 'none'; body.style.display = v && state.p.ok ? 'none' : ''; bar.classList.toggle('o', v); sh.querySelectorAll('.seg button').forEach((b, i) => b.classList.toggle('on', (i === 1) === v)); }
+  function setOriginal(v) { orig = v; if (!state) return; state.root.style.display = v ? '' : 'none'; body.style.display = v && state.p.ok ? 'none' : ''; host.classList.toggle('o', v); sh.querySelectorAll('.seg button').forEach((b, i) => b.classList.toggle('on', (i === 1) === v)); }
   function stop() { store.set('on', false); setOriginal(true); if (watcher) watcher.disconnect(); host.remove(); state = null; cur = null; document.body.append(fab); }
   function toolbar(m, p) {
     bar.replaceChildren();
@@ -240,7 +240,7 @@
     const walk = n => { if (n.nodeType === 3) { const a = pos; pos += n.data.length; if (!s && from < pos) s = [n, from - a]; if (!e && to <= pos) e = [n, to - a]; } else n.childNodes && n.childNodes.forEach(walk); };
     it.b.nodes.forEach(walk); if (!s || !e) return; r.setStart(...s); r.setEnd(...e);
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); s[0].parentElement.scrollIntoView({ block: 'center' });
-    const box = state.root.parentElement.closest('.scrollRow'), y = r.getBoundingClientRect(); if (box) box.scrollTop += y.top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    const box = state.root.closest('.scrollRow'), y = r.getBoundingClientRect(); if (box) box.scrollTop += y.top - box.getBoundingClientRect().top - box.clientHeight / 3;
   }
 
   /* ----- 7. corrections: kept in this browser; what is copied for Claude holds page, number and group only, never WHO text ----- */

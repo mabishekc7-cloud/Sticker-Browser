@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WHO page regrouper
 // @namespace    who-regroup
-// @version      0.1.0
+// @version      0.1.1
 // @description  Rearranges the open WHO tumour page into small labelled groups, word for word. Nothing is saved or sent.
 // @match        https://tumourclassification.iarc.who.int/*
 // @run-at       document-idle

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WHO page regrouper
 // @namespace    who-regroup
-// @version      0.1.0
+// @version      0.1.1
 // @description  Rearranges the open WHO tumour page into small labelled groups, word for word. Nothing is saved or sent.
 // @match        https://tumourclassification.iarc.who.int/*
 // @run-at       document-idle
@@ -203,7 +203,7 @@ const Engine = (() => {
 (() => {
   if (typeof document === 'undefined' || window.top !== window || window.__whoRegroup) return;
   window.__whoRegroup = true;
-  const VERSION = '0.1.0';
+  const VERSION = '0.1.1';
   // Corrections Claude has built in: {'/chaptercontent/45/38': {'Histopathology|7': ['nuc', fingerprint]}}
   const BUILTIN = {};
   const ATOMIC = 'table,img,svg,figure,video,canvas,iframe,object,button,input,select,textarea';
@@ -406,18 +406,18 @@ const Engine = (() => {
     } finally { busy = false; }
   }
   function show(f) {
-    const sc = f.root.parentElement.closest('.scrollRow') || document.scrollingElement, keep = host && host.isConnected ? sc.scrollTop : null;
+    const keep = host && host.isConnected ? host.scrollTop : null;
     const root = f.root, m = model(root, f.hs), box = draw(m), p = prove(m, box);
     if (!host) mount();
     state = { root, m, p, f }; cur = page(); fab.remove();
     root.before(host); body.replaceChildren(p.ok ? box : h('div', 'bad', 'The check failed (' + p.why + '), so this page is left exactly as WHO shows it. Tell Claude the page address.'));
-    toolbar(m, p); body.style.setProperty('--bar', bar.offsetHeight + 8 + 'px'); setOriginal(!p.ok);
-    if (keep !== null) sc.scrollTop = keep;
+    toolbar(m, p);  setOriginal(!p.ok); body.style.setProperty('--bar', bar.offsetHeight + 6 + 'px');
+    if (keep !== null) host.scrollTop = keep; else if (p.ok) host.scrollIntoView({ block: 'start' });
     if (watcher) watcher.disconnect(); let t; const size = stamp(root);
     watcher = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => { if (page() !== cur || !root.isConnected) return; if (stamp(root) !== size) { const g = findRoot(); if (g && g.root) show(g); } }, 600); });
     watcher.observe(root, { childList: true, characterData: true, subtree: true });
   }
-  function setOriginal(v) { orig = v; if (!state) return; state.root.style.display = v ? '' : 'none'; body.style.display = v && state.p.ok ? 'none' : ''; bar.classList.toggle('o', v); sh.querySelectorAll('.seg button').forEach((b, i) => b.classList.toggle('on', (i === 1) === v)); }
+  function setOriginal(v) { orig = v; if (!state) return; state.root.style.display = v ? '' : 'none'; body.style.display = v && state.p.ok ? 'none' : ''; host.classList.toggle('o', v); sh.querySelectorAll('.seg button').forEach((b, i) => b.classList.toggle('on', (i === 1) === v)); }
   function stop() { store.set('on', false); setOriginal(true); if (watcher) watcher.disconnect(); host.remove(); state = null; cur = null; document.body.append(fab); }
   function toolbar(m, p) {
     bar.replaceChildren();
@@ -441,7 +441,7 @@ const Engine = (() => {
     const walk = n => { if (n.nodeType === 3) { const a = pos; pos += n.data.length; if (!s && from < pos) s = [n, from - a]; if (!e && to <= pos) e = [n, to - a]; } else n.childNodes && n.childNodes.forEach(walk); };
     it.b.nodes.forEach(walk); if (!s || !e) return; r.setStart(...s); r.setEnd(...e);
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); s[0].parentElement.scrollIntoView({ block: 'center' });
-    const box = state.root.parentElement.closest('.scrollRow'), y = r.getBoundingClientRect(); if (box) box.scrollTop += y.top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    const box = state.root.closest('.scrollRow'), y = r.getBoundingClientRect(); if (box) box.scrollTop += y.top - box.getBoundingClientRect().top - box.clientHeight / 3;
   }
 
   /* ----- 7. corrections: kept in this browser; what is copied for Claude holds page, number and group only, never WHO text ----- */
@@ -462,7 +462,8 @@ const Engine = (() => {
     try { await navigator.clipboard.writeText(t); btn.textContent = 'Copied. Paste it to Claude'; } catch (e) { const a = h('textarea'); a.value = t; a.className = 'ta'; bar.append(a); a.select(); }
   }
 
-  const CSS_TEXT = `:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff}
+  const CSS_TEXT = `:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff;height:97vh;height:97dvh;overflow-y:auto}
+:host(.o){height:auto;overflow:visible}
 *{box-sizing:border-box}
 button{font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #17506b;outline-offset:2px}

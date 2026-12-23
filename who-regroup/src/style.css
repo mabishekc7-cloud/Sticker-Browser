@@ -1,4 +1,5 @@
-:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff}
+:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff;height:97vh;height:97dvh;overflow-y:auto}
+:host(.o){height:auto;overflow:visible}
 *{box-sizing:border-box}
 button{font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #17506b;outline-offset:2px}
