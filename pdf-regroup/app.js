@@ -1,7 +1,11 @@
 /* ---------- PDF regrouper: opens a PDF on this device, groups its text word for word, proves nothing is missing ---------- */
 import * as pdfjs from './vendor/pdf.min.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', import.meta.url).href;
-const VERSION = '0.1.0', $ = q => document.querySelector(q), O = pdfjs.OPS;
+{ // pdf.js draws in animation frames, which browsers pause in a tab or split view that is not in front; a timer keeps it going
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = cb => { let done = false; const f = t => { if (!done) { done = true; cb(t); } }; setTimeout(() => f(performance.now()), 80); return raf(f); };
+}
+const VERSION = '0.1.1', $ = q => document.querySelector(q), O = pdfjs.OPS;
 const h = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('pdfRegroup.' + k)) ?? d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem('pdfRegroup.' + k, JSON.stringify(v)); } catch (e) { /* private window */ } } };
 const squash = Layout.squash, clean = s => s.replace(/\s+/g, ' ').trim();
