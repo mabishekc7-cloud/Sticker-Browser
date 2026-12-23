@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WHO page regrouper
 // @namespace    who-regroup
-// @version      0.1.3
+// @version      0.1.4
 // @description  Rearranges the open WHO tumour page into small labelled groups, word for word. Nothing is saved or sent.
 // @match        https://tumourclassification.iarc.who.int/*
 // @run-at       document-idle
@@ -202,9 +202,12 @@ const Engine = (() => {
 })();
 /* ---------- PAGE: reads the WHO page, draws the grouped view beside it, proves nothing is missing ---------- */
 (() => {
-  if (typeof document === 'undefined' || window.top !== window || window.__whoRegroup) return;
-  window.__whoRegroup = true;
-  const VERSION = '0.1.3';
+  if (typeof document === 'undefined') return;
+  // helper apps may hand the script a wrapped window, so ask for the frame instead of comparing window objects
+  try { if (window.frameElement) return; } catch (e) { return; }
+  if (document.documentElement.dataset.whoRegroup) return;
+  document.documentElement.dataset.whoRegroup = 'on';
+  const VERSION = '0.1.4';
   // Corrections Claude has built in: {'/chaptercontent/45/38': {'Histopathology|7': ['nuc', fingerprint]}}
   const BUILTIN = {};
   const ATOMIC = 'table,img,svg,figure,video,canvas,iframe,object,button,input,select,textarea';
@@ -393,6 +396,11 @@ const Engine = (() => {
   fab.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;padding:12px 18px;border:0;border-radius:24px;background:#17506b;color:#fff;font:600 16px system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer';
   fab.onclick = () => { store.set('on', true); start(); };
 
+  // a small sign on WHO pages that have no tumour text, so it is clear the add-on is running
+  const sign = h('div', '', 'WHO regrouper is on. Open a tumour page to use it.'); sign.id = 'who-regroup-sign';
+  sign.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;padding:9px 14px;border-radius:20px;background:#e6eff3;color:#17506b;border:1px solid #17506b;font:14px system-ui,sans-serif;pointer-events:none';
+  const place = e => { if (!e.isConnected) (document.body || document.documentElement).append(e); };
+
   const stamp = r => norm(r.textContent).length;
   async function settle() {           // wait until WHO has stopped adding text
     let last = -1, same = 0; for (let i = 0; i < 60; i++) { const f = findRoot(); const v = f && f.root ? stamp(f.root) : -2; same = v === last && v > 0 ? same + 1 : 0; if (same >= 3) return f; last = v; await new Promise(r => setTimeout(r, 250)); } return findRoot();
@@ -526,7 +534,7 @@ h2{scroll-margin-top:var(--bar,60px)}
   function tick() {
     if (page() !== lastPath) { lastPath = page(); if (state) { state.root.style.display = ''; if (watcher) watcher.disconnect(); host.remove(); state = null; cur = null; } fab.remove(); }
     if (state && !state.root.isConnected) { host.remove(); state = null; }
-    if (!state && !busy) { const f = findRoot(); if (f && f.root) { if (store.get('on', false)) start(); else if (!fab.isConnected) document.body.append(fab); } }
+    if (!state && !busy) { const f = findRoot(); if (f && f.root) { sign.remove(); if (store.get('on', false)) start(); else place(fab); } else { fab.remove(); if (!document.querySelector('.modal.show')) place(sign); } }
   }
   setInterval(tick, 700); tick();
 })();
