@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WHO page regrouper
 // @namespace    who-regroup
-// @version      0.1.2
+// @version      0.1.3
 // @description  Rearranges the open WHO tumour page into small labelled groups, word for word. Nothing is saved or sent.
 // @match        https://tumourclassification.iarc.who.int/*
 // @run-at       document-idle
@@ -102,6 +102,7 @@ const Engine = (() => {
     [/^definition/i, []],
     [/^(icd|related term|essential|desirable|diagnostic criteria|staging|authors?)/i, null], // coding, criteria and staging keep WHO's order: their AND/OR logic must not move
     [/^subtype/i, null],
+    [/introduction|foreword|how to cite|editorial|dataset/i, null], // running prose: one sentence per line, WHO's order
     [/^locali[sz]ation/i, ['mets','freq','sex','age','site']],
     [/^clinical/i, ['imaging','lab','synd','symp','site','age','sex','freq','recur','mets','treat','surv']],
     [/^imaging/i, ['imaging','symp','site','size']],
@@ -117,7 +118,7 @@ const Engine = (() => {
     [/^grading/i, ['grade','mit','nuc','arch','surv']],
     [/^prognosis/i, ['treat','recur','mets','factor','stage','grade','surv','fusion','mut','ihc','age','site','size']],
   ];
-  const ALL = ['fusion','chrom','mut','path','ihc','spec','em','imaging','infect','synd','cause','origin','sex','geo','freq','age','site','symp','lab','size','shape','cut','mit','nuc','strom','arch','cell','grade','stage','treat','recur','mets','factor','surv','ddx','test','smear','defn'];
+  const ALL = ['fusion','chrom','mut','path','ihc','spec','em','imaging','infect','synd','cause','origin','sex','geo','freq','age','site','symp','size','mit','nuc','strom','arch','cell','grade','stage','treat','recur','mets','factor','surv','ddx','test','smear','defn'];
   // small nudges: general words weigh less than specific ones
   const W = { site:.8, arch:.8, cell:.9, cut:.9, surv:.9, freq:.9, defn:.6, ddx:1.3, test:.8, symp:.9, fusion:1.5, imaging:1.2, em:1.6, spec:1.2, mit:1.3, nuc:1.1, recur:1.2, mets:1.05, factor:1.05, treat:1, path:.9, age:.95, sex:1.35, synd:1.2, infect:1.2, size:1.3, stage:.9, grade:.9, geo:1.1 };
 
@@ -203,7 +204,7 @@ const Engine = (() => {
 (() => {
   if (typeof document === 'undefined' || window.top !== window || window.__whoRegroup) return;
   window.__whoRegroup = true;
-  const VERSION = '0.1.2';
+  const VERSION = '0.1.3';
   // Corrections Claude has built in: {'/chaptercontent/45/38': {'Histopathology|7': ['nuc', fingerprint]}}
   const BUILTIN = {};
   const ATOMIC = 'table,img,svg,figure,video,canvas,iframe,object,button,input,select,textarea';
@@ -462,7 +463,7 @@ const Engine = (() => {
     try { await navigator.clipboard.writeText(t); btn.textContent = 'Copied. Paste it to Claude'; } catch (e) { const a = h('textarea'); a.value = t; a.className = 'ta'; bar.append(a); a.select(); }
   }
 
-  const CSS_TEXT = `:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff;height:97vh;height:97dvh;overflow-y:auto}
+  const CSS_TEXT = `:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff;height:97vh;height:97dvh;overflow-y:auto;container-type:inline-size}
 :host(.o){height:auto;overflow:visible}
 *{box-sizing:border-box}
 button{font:inherit;cursor:pointer}
@@ -506,7 +507,7 @@ h2 *,h3 *,.wh h1,.wh h2,.wh h3,.wh h4{margin:0}
 .mn input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid #b9c5cb;border-radius:6px}
 .wh{margin:12px 0;overflow-x:auto}.wh img{max-width:100%;height:auto;cursor:pointer}
 .wh table{border-collapse:collapse}.wh td,.wh th{border:1px solid #cfd8dc;padding:6px 8px;text-align:left;vertical-align:top}
-@media (max-width:720px){.gr{display:block}.lb{padding:5px 10px}.ln{grid-template-columns:1.9em minmax(0,1fr) 32px}}
+@container (max-width:640px){.gr{display:block}.lb{padding:5px 10px}.ln{grid-template-columns:1.9em minmax(0,1fr) 32px}}
 .box{color:#333}.box a{color:#0b5f8a}
 .r,.r *{color:#7b878d;font-size:.86em}.r a,a .r{color:#7b878d!important}
 .noref .r{display:none}

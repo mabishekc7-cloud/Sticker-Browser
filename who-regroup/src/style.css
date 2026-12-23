@@ -1,4 +1,4 @@
-:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff;height:97vh;height:97dvh;overflow-y:auto}
+:host{all:initial;display:block;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;background:#fff;height:97vh;height:97dvh;overflow-y:auto;container-type:inline-size}
 :host(.o){height:auto;overflow:visible}
 *{box-sizing:border-box}
 button{font:inherit;cursor:pointer}
@@ -42,7 +42,7 @@ h2 *,h3 *,.wh h1,.wh h2,.wh h3,.wh h4{margin:0}
 .mn input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid #b9c5cb;border-radius:6px}
 .wh{margin:12px 0;overflow-x:auto}.wh img{max-width:100%;height:auto;cursor:pointer}
 .wh table{border-collapse:collapse}.wh td,.wh th{border:1px solid #cfd8dc;padding:6px 8px;text-align:left;vertical-align:top}
-@media (max-width:720px){.gr{display:block}.lb{padding:5px 10px}.ln{grid-template-columns:1.9em minmax(0,1fr) 32px}}
+@container (max-width:640px){.gr{display:block}.lb{padding:5px 10px}.ln{grid-template-columns:1.9em minmax(0,1fr) 32px}}
 .box{color:#333}.box a{color:#0b5f8a}
 .r,.r *{color:#7b878d;font-size:.86em}.r a,a .r{color:#7b878d!important}
 .noref .r{display:none}

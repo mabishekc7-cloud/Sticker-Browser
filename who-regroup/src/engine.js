@@ -87,6 +87,7 @@ const Engine = (() => {
     [/^definition/i, []],
     [/^(icd|related term|essential|desirable|diagnostic criteria|staging|authors?)/i, null], // coding, criteria and staging keep WHO's order: their AND/OR logic must not move
     [/^subtype/i, null],
+    [/introduction|foreword|how to cite|editorial|dataset/i, null], // running prose: one sentence per line, WHO's order
     [/^locali[sz]ation/i, ['mets','freq','sex','age','site']],
     [/^clinical/i, ['imaging','lab','synd','symp','site','age','sex','freq','recur','mets','treat','surv']],
     [/^imaging/i, ['imaging','symp','site','size']],
@@ -102,7 +103,7 @@ const Engine = (() => {
     [/^grading/i, ['grade','mit','nuc','arch','surv']],
     [/^prognosis/i, ['treat','recur','mets','factor','stage','grade','surv','fusion','mut','ihc','age','site','size']],
   ];
-  const ALL = ['fusion','chrom','mut','path','ihc','spec','em','imaging','infect','synd','cause','origin','sex','geo','freq','age','site','symp','lab','size','shape','cut','mit','nuc','strom','arch','cell','grade','stage','treat','recur','mets','factor','surv','ddx','test','smear','defn'];
+  const ALL = ['fusion','chrom','mut','path','ihc','spec','em','imaging','infect','synd','cause','origin','sex','geo','freq','age','site','symp','size','mit','nuc','strom','arch','cell','grade','stage','treat','recur','mets','factor','surv','ddx','test','smear','defn'];
   // small nudges: general words weigh less than specific ones
   const W = { site:.8, arch:.8, cell:.9, cut:.9, surv:.9, freq:.9, defn:.6, ddx:1.3, test:.8, symp:.9, fusion:1.5, imaging:1.2, em:1.6, spec:1.2, mit:1.3, nuc:1.1, recur:1.2, mets:1.05, factor:1.05, treat:1, path:.9, age:.95, sex:1.35, synd:1.2, infect:1.2, size:1.3, stage:.9, grade:.9, geo:1.1 };
 
