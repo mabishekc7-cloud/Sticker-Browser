@@ -279,9 +279,12 @@ async function renderLib() {
       const ids = S.recs.filter(r => r.pack === p.id).map(r => r.id);
       await DB.deleteIds(ids); await DB.delPack(p.id); await loadAll(); toast('Removed ' + p.name); render();
     });
+    const ex = el('button', {}, 'Export');
+    ex.addEventListener('click', () => exportPack(p, ex));
     pk.append(el('div', { class: 'pack' }, el('div', {}, el('b', {}, p.name), el('br'),
-      `${p.count} stickers · ${fmtMB(p.bytes)} · imported ${new Date(p.imported).toLocaleDateString()}` + (p.partial ? ' · INCOMPLETE, re-import' : '')), del));
+      `${p.count} stickers · ${fmtMB(p.bytes)} · imported ${new Date(p.imported).toLocaleDateString()}` + (p.partial ? ' · INCOMPLETE, re-import' : '')), ex, del));
   }
+  if (S.packs.length) pk.append(el('p', {}, 'Export makes a pack file of what is on this device (with your folder names), to AirDrop or save to iCloud and import on another iPad or iPhone. Favourites move with Save backup / Restore backup below.'));
   w.append(pk);
 
   const sto = el('section', {}, el('h2', {}, 'Storage'));
@@ -316,7 +319,7 @@ async function renderLib() {
     try {
       const j = JSON.parse(await f.text());
       if (j.format !== 'sticker-browser-backup') throw new Error('not a Sticker Browser backup');
-      S.favs = j.favs || []; S.recents = j.recents || []; S.settings = Object.assign(S.settings, j.settings || {});
+      S.favs = [...new Set([...S.favs, ...(j.favs || [])])]; S.recents = [...new Set([...(j.recents || []), ...S.recents])].slice(0, MAX_RECENT); S.settings = Object.assign(S.settings, j.settings || {});
       await DB.kvSet('favs', S.favs); await DB.kvSet('recents', S.recents); await DB.kvSet('settings', S.settings);
       toast('Restored ' + S.favs.length + ' favourites.'); render();
     } catch (e) { toast('Restore failed: ' + e.message, true); }
@@ -341,6 +344,42 @@ async function forceUpdate() {
     if (window.caches) for (const k of await caches.keys()) if (k.startsWith('sb-shell-')) await caches.delete(k);
   } catch (e) {}
   location.replace(location.pathname + '?u=' + Date.now());
+}
+
+// Export one pack from this device as a standard pack ZIP (for another device).
+let exportFile = null;
+async function exportPack(p, btn) {
+  if (exportFile && exportFile.packId === p.id) { await shareFile(exportFile.file); return; }
+  btn.disabled = true;
+  try {
+    const recs = S.recs.filter(r => r.pack === p.id);
+    const zw = Zip.writer(); const out = [];
+    let i = 0;
+    for (const r of recs) {
+      const im = await DB.get('img', r.id), th = await DB.get('th', r.id);
+      if (!im || !th) continue;
+      const k = String(i++).padStart(5, '0');
+      const thExt = (th.blob.type || '').includes('webp') ? 'webp' : 'png';
+      await zw.add('img/' + k + '.png', im.blob);
+      await zw.add('th/' + k + '.' + thExt, th.blob);
+      out.push({ id: r.id, label: r.label, path: r.path, aliases: r.aliases || [], tags: r.tags || [],
+        img: 'img/' + k + '.png', th: 'th/' + k + '.' + thExt, sha256: r.sha256, w: r.w, h: r.h, bytes: im.blob.size });
+      if (i % 10 === 0) btn.textContent = 'Packing ' + i + '/' + recs.length;
+    }
+    const m = { format: 'sticker-pack', version: 1, packId: p.id, name: p.name, created: new Date().toISOString(),
+      count: out.length, bytes: out.reduce((a, r) => a + r.bytes, 0), records: out, exportedFrom: 'sticker-browser ' + VERSION };
+    await zw.add('pack.json', new TextEncoder().encode(JSON.stringify(m)));
+    const file = new File([zw.finish()], 'Sticker pack - ' + p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' (export).zip', { type: 'application/zip' });
+    exportFile = { packId: p.id, file };
+    btn.textContent = 'Tap to send';
+    toast('Pack ready (' + fmtMB(file.size) + '). Tap the button again to send it.');
+  } catch (e) { btn.textContent = 'Export'; toast('Export failed: ' + e.message, true); }
+  btn.disabled = false;
+}
+async function shareFile(f) {
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') toast('Share failed: ' + e.name, true); }
+  } else { const u = URL.createObjectURL(f); const a = el('a', { href: u, download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
 }
 async function exportBackup() {
   const j = { format: 'sticker-browser-backup', version: 1, saved: new Date().toISOString(), favs: S.favs, recents: S.recents, settings: S.settings };
@@ -425,7 +464,7 @@ async function previewImport(file, box) {
           const h = await sha256hex(buf);
           if (h && r.sha256 && !m.plain && h !== r.sha256) throw new Error('checksum mismatch');
           if (m.plain && h) r.sha256 = h;
-          const tb = m.plain ? await makeThumb(ib) : await r._z.blob(r.th, 'image/webp');
+          const tb = m.plain ? await makeThumb(ib) : await r._z.blob(r.th, /\.png$/i.test(r.th) ? 'image/png' : 'image/webp');
           items.push({ rec: recOf(r, m.packId), img: ib, th: tb });
         } catch (e) { bad.push(r.id + ': ' + e.message); }
       }
@@ -497,7 +536,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.2.1';
+const VERSION = '0.3.0';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);
