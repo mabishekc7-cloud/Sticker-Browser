@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Build a sticker-sets file for the Sticker Browser: for each entity in the
+fact DB, the stickers its card mentions, in card order, with the line that
+mentions each one.
+
+  python3 sets.py --factdb factdb-full.json \
+      --index Sticker_Index.csv --index Location_Index.csv \
+      --scan "Goodnotes Stickers" --scan "Location stickers" \
+      --out "Sticker sets.json"
+
+--index  CSV with a sticker code and label (columns id,label or
+         "LOC id","Location term (sticker label)"). A column "Entities"
+         ("Name (L01); Name (L05)") links stickers to entities directly.
+--scan   folders (or .zip files) searched for CODE_LABEL.png, so stickers that
+         are not in any index yet are picked up too.
+The output file holds card text snippets: keep it private (import it into the
+app; do not put it in the public repository).
+"""
+import argparse, csv, json, os, re, zipfile, collections, datetime
+
+ID_RE = re.compile(r'^([A-Za-z]+(?:-[A-Za-z0-9]+)*?-[A-Za-z]?\d+[A-Za-z]?)_(.+)$')
+SPELL = [('tumour', 'tumor'), ('haem', 'hem'), ('anaem', 'anem'), ('oedem', 'edem'), ('oesoph', 'esoph'),
+         ('paed', 'ped'), ('foet', 'fet'), ('ischaem', 'ischem'), ('leukaem', 'leukem'), ('colour', 'color'),
+         ('aetiol', 'etiol'), ('diarrhoea', 'diarrhea'), ('oestr', 'estr'), ('gynaec', 'gynec'), ('dyspnoea', 'dyspnea')]
+RANK = {'Identity': 1, 'Gross & microscopy': 2, 'Stains, IHC, cytology': 3, 'Diagnosis & DDx': 4,
+        'Pathogenesis & molecular': 5, 'Outcome': 6}
+SKIP = ('Page text', 'Compare', 'Connections', '🔗', 'Source differences', 'Edition changes')
+# Other words the cards use for a sticker's label (label -> extra terms).
+SYN = {'DIAPHORESIS': ['sweating', 'sweats'], 'UNINTENTIONAL WEIGHT LOSS': ['weight loss'],
+       'UNINTENTIONAL WEIGHT GAIN': ['weight gain'], 'CONVULSIVE SEIZURE': ['seizure', 'convulsion'],
+       'PRURITUS': ['itch', 'itching', 'pruritic'], 'DYSPNOEA': ['shortness of breath', 'breathlessness'],
+       'EPISTAXIS': ['nosebleed'], 'HAEMOPTYSIS': ['coughing blood'], 'JAUNDICE': ['icterus'],
+       'LYMPHADENOPATHY': ['lymph node enlargement', 'enlarged lymph nodes'], 'ASTHENIA': ['weakness'],
+       'MALAISE': ['tiredness'], 'FATIGUE': ['tiredness'], 'HEADACHE': ['headaches']}
+QUAL = ('unintentional ', 'convulsive ', 'persistent ', 'recurrent ')
+GENERIC_SHARE = 0.08   # a term found on more than this share of cards counts only in definitions
+
+
+def norm(s):
+    s = re.sub(r'[^a-z0-9]+', ' ', (s or '').lower()).strip()
+    for a, b in SPELL:
+        s = s.replace(a, b)
+    return s
+
+
+def label_terms(label, extra=()):
+    out = set()
+    for t in [label, *extra, *SYN.get((label or '').upper(), [])]:
+        t = re.sub(r'\(.*?\)', ' ', t or '')
+        for part in re.split(r'\s*/\s*', t):
+            p = norm(part)
+            if len(p) >= 3:
+                out.add(p)
+                for q in QUAL:
+                    if p.startswith(q) and len(p) - len(q) >= 4:
+                        out.add(p[len(q):])
+    return out
+
+
+def read_index(path, stickers, links):
+    with open(path, encoding='utf-8-sig', newline='') as f:
+        for row in csv.DictReader(f):
+            code = (row.get('id') or row.get('LOC id') or '').strip()
+            label = (row.get('label') or row.get('Location term (sticker label)') or '').strip()
+            if not code or not label:
+                continue
+            s = stickers.setdefault(code, {'label': label, 'alias': set(), 'loc': code.startswith('LOC-')})
+            s['label'] = label
+            for a in re.split(r'[;|]', row.get('aliases') or ''):
+                if a.strip():
+                    s['alias'].add(a.strip())
+            for part in re.split(r';\s*', row.get('Entities') or ''):
+                m = re.match(r'(.*?)\s*\((L\d+)\)\s*$', part.strip())
+                name = (m.group(1) if m else part).strip()
+                if name:
+                    links[name].add(code)
+
+
+def scan(path, stickers):
+    def add(name):
+        stem = os.path.splitext(os.path.basename(name))[0]
+        m = ID_RE.match(stem)
+        if m and name.lower().endswith('.png') and m.group(1) not in stickers:
+            stickers[m.group(1)] = {'label': m.group(2).replace('_', ' ').replace(' - ', ' '), 'alias': set(),
+                                    'loc': m.group(1).startswith('LOC-')}
+
+    def walk_zip(zf):
+        for n in zf.namelist():
+            if n.lower().endswith('.zip'):
+                import io
+                walk_zip(zipfile.ZipFile(io.BytesIO(zf.read(n))))
+            else:
+                add(n)
+    if os.path.isfile(path) and path.lower().endswith('.zip'):
+        walk_zip(zipfile.ZipFile(path))
+        return
+    for root, _, files in os.walk(path):
+        for fn in files:
+            p = os.path.join(root, fn)
+            if fn.lower().endswith('.zip'):
+                try:
+                    walk_zip(zipfile.ZipFile(p))
+                except zipfile.BadZipFile:
+                    pass
+            else:
+                add(fn)
+
+
+def snip(t, n=110):
+    t = ' '.join(t.split())
+    return t if len(t) <= n else t[:n - 1].rstrip() + '…'
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--factdb', required=True)
+    ap.add_argument('--index', action='append', default=[])
+    ap.add_argument('--scan', action='append', default=[])
+    ap.add_argument('--out', required=True)
+    a = ap.parse_args()
+
+    stickers, links = {}, collections.defaultdict(set)
+    for p in a.index:
+        read_index(p, stickers, links)
+    for p in a.scan:
+        scan(p, stickers)
+
+    db = json.load(open(a.factdb, encoding='utf-8'))
+    ents = [e for e in db['ents'] if e.get('kind') == 'entity']
+    byname = {e['e']: e for e in ents}
+    nname = {norm(e['e']): e['e'] for e in ents}
+    lines = collections.defaultdict(list)          # entity -> [(rank, i, group, text, normtext)]
+    for i, r in enumerate(db['recs']):
+        if r['e'] not in byname or r.get('kind') in ('ddx', 'conn') or r['sec'].startswith(SKIP):
+            continue
+        top = r['sec'].split(' › ')[0]
+        sub = r['sec'].split(' › ')[1] if ' › ' in r['sec'] else (r.get('tag') or '')
+        if sub.startswith('UPDATE'):
+            sub = '6th ed update'
+        grp = top if not sub or sub in ('WHO',) else top + ' · ' + sub
+        lines[r['e']].append((RANK.get(top, 7), i, grp, r['t'], ' ' + norm(r['t']) + ' '))
+
+    # direct links (Location_Index "Entities"), names matched exactly or by words
+    def find_entity(name):
+        k = norm(name)
+        if k in nname:
+            return nname[k]
+        w = set(k.split())
+        best, sc = None, 0
+        for nk, e in nname.items():
+            ww = set(nk.split())
+            j = len(w & ww) / max(1, len(w | ww))
+            if j > sc:
+                best, sc = e, j
+        return best if sc >= 0.75 else None
+
+    out = collections.defaultdict(dict)            # entity -> code -> (rank, i, group, why)
+    extra_names = {}
+    for name, codes in links.items():
+        e = find_entity(name) or name
+        if e not in byname:
+            extra_names[e] = True
+        for c in codes:
+            out[e][c] = (1, -1, 'Identity · Site', 'Location sticker for this entity')
+
+    pats = {}
+    for code, s in stickers.items():
+        if s['loc']:
+            continue                                   # locations come from the index links
+        terms = label_terms(s['label'], s['alias'])
+        if terms:
+            pats[code] = re.compile(' (?:' + '|'.join(re.escape(t) for t in sorted(terms, key=len, reverse=True)) + ')(?:s|es)? ')
+    hits = collections.defaultdict(dict)
+    for e, ls in lines.items():
+        for code, pat in pats.items():
+            best = None
+            for rk, i, grp, t, nt in ls:
+                if pat.search(nt) and (best is None or (rk, i) < best[:2]):
+                    best = (rk, i, grp, snip(t))
+            if best:
+                hits[code][e] = best
+    limit = GENERIC_SHARE * len(ents)
+    for code, per in hits.items():
+        generic = len(per) > limit
+        for e, b in per.items():
+            if generic and not re.search(r'definition|what', b[2], re.I):
+                continue
+            out[e].setdefault(code, b)
+
+    groups, gi = [], {}
+    def g(name):
+        if name not in gi:
+            gi[name] = len(groups); groups.append(name)
+        return gi[name]
+    sets = []
+    for e in sorted(out, key=lambda x: x.lower()):
+        meta = byname.get(e, {'short': '', 'sys': ''})
+        items = sorted(out[e].items(), key=lambda kv: (kv[1][0], kv[1][1], kv[0]))
+        sets.append({'e': e, 's': meta.get('short') or '', 'sys': meta.get('sys') or '',
+                     'items': [[c, g(v[2]), v[3]] for c, v in items]})
+    res = {'format': 'sticker-sets', 'version': 1, 'built': datetime.date.today().isoformat(),
+           'stickers': {c: s['label'] for c, s in sorted(stickers.items())}, 'groups': groups, 'sets': sets}
+    with open(a.out, 'w', encoding='utf-8') as f:
+        json.dump(res, f, ensure_ascii=False, separators=(',', ':'))
+    n = sum(len(s['items']) for s in sets)
+    print(f'{len(sets)} sets, {n} sticker links, {len(stickers)} stickers known, '
+          f'{len(extra_names)} entities only in an index, {os.path.getsize(a.out)/1e6:.1f} MB')
+
+
+if __name__ == '__main__':
+    main()

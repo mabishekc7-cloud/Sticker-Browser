@@ -82,3 +82,20 @@ mark{background:none;color:var(--acc);font-weight:700}
   .dimg{flex:none;width:100%;max-width:none;height:130px;aspect-ratio:auto}
   .dpath{flex:none}
 }
+.live{align-self:center;width:12px;height:12px;border-radius:50%;flex:0 0 12px;background:var(--line)}
+.live.on{background:var(--ok)}
+.live.connecting{background:#d4a017}
+#sq{width:100%;min-height:44px;font-size:17px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin-bottom:8px}
+.mute{color:var(--mute)}
+.frow .fn small{font-size:12px}
+.sethead{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.sethead .setname{flex:1;min-width:0;overflow-wrap:anywhere}
+.sub.gh{font-weight:700;color:var(--ink);margin:14px 2px 4px;font-size:13px}
+.srow.cell{flex-direction:row;align-items:center;gap:10px;width:100%;text-align:left;margin:0 0 6px;padding:6px}
+.srow .tw{flex:0 0 var(--th);width:var(--th)}
+.srow .st{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:14px}
+.srow .st span{font-size:12px;color:var(--mute);overflow-wrap:anywhere}
+.codein{flex:1;min-width:0;min-height:44px;font-size:17px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-family:ui-monospace,Menlo,monospace}
+.code{font-family:ui-monospace,Menlo,monospace;font-size:16px}
+.srow.nohave .tw{display:flex;align-items:center;justify-content:center;font-size:26px;aspect-ratio:auto;height:48px;opacity:.6}
+.srow.nohave{border:1px dashed var(--line)}

@@ -11,16 +11,18 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.3.0">
+<link rel="stylesheet" href="style.css?v=0.4.0">
 </head>
 <body>
 <header id="top">
   <div class="searchrow">
     <input id="q" type="search" placeholder="Search stickers" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search stickers">
     <button id="qclear" class="icon" aria-label="Clear search" hidden>✕</button>
+    <span id="live" class="live off" hidden aria-hidden="true"></span>
   </div>
   <nav class="tabs" role="tablist">
     <button data-tab="browse" class="on">Browse</button>
+    <button data-tab="sets">Sets</button>
     <button data-tab="fav">★ Favs</button>
     <button data-tab="recent">Recent</button>
     <button data-tab="lib" aria-label="Library and settings">⚙</button>
@@ -38,6 +40,7 @@
     <div class="dbtns">
       <button id="copy" class="primary">Copy image</button>
       <button id="fav" class="icon big" aria-label="Favourite">☆</button>
+      <button id="send" class="icon big" aria-label="Send to the other device" hidden>📲</button>
       <button id="share" class="icon big" aria-label="Share or save image">⇪</button>
       <button id="dclose" class="icon big" aria-label="Close">✕</button>
     </div>
@@ -45,8 +48,9 @@
 </section>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="zip.js?v=0.3.0"></script>
-<script src="db.js?v=0.3.0"></script>
-<script src="app.js?v=0.3.0"></script>
+<script src="zip.js?v=0.4.0"></script>
+<script src="db.js?v=0.4.0"></script>
+<script src="app.js?v=0.4.0"></script>
+<script src="sets.js?v=0.4.0"></script>
 </body>
 </html>

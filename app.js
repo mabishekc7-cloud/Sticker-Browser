@@ -138,7 +138,7 @@ function render() {
   renderCrumbs();
   document.documentElement.style.setProperty('--th', { S: '72px', M: '96px', L: '140px' }[S.settings.size] || '96px');
 
-  if (!S.recs.length && S.ui.tab !== 'lib') {
+  if (!S.recs.length && S.ui.tab !== 'lib' && S.ui.tab !== 'sets') {
     if (localStorage.getItem('sb.hadData')) {
       main.append(el('div', { class: 'banner' }, 'Your library is empty, but stickers were imported here before. ' +
         'iPadOS may have cleared this app\u2019s storage. Re-import your packs from Files (⚙ tab), then restore your favourites backup.'));
@@ -167,6 +167,8 @@ function render() {
   } else if (S.ui.tab === 'recent') {
     const list = S.recents.map(id => S.byId.get(id)).filter(Boolean);
     main.append(list.length ? grid(list) : el('div', { class: 'empty' }, 'Stickers you copy appear here.'));
+  } else if (S.ui.tab === 'sets') {
+    renderSets();
   } else if (S.ui.tab === 'lib') {
     renderLib();
   }
@@ -198,6 +200,7 @@ async function select(id) {
   $('#dname').textContent = r.label;
   $('#dpath').textContent = r.path.join(' › ') + '  ·  ' + r.id;
   $('#fav').textContent = S.favs.includes(id) ? '★' : '☆';
+  $('#send').hidden = !Live.on();
   S.selBlob = null;
   const p = DB.get('img', id).then(x => x && x.blob);
   S.selBlobP = p;
@@ -263,9 +266,11 @@ function toast(msg, bad) {
 function fmtMB(b) { return b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB'; }
 async function renderLib() {
   const w = el('div', { class: 'lib' }); main.append(w);
-  const imp = el('section', {}, el('h2', {}, 'Import a sticker pack'),
-    el('p', {}, 'Pick any sticker .zip from Files: a Goodnotes sticker ZIP (folders of PNGs, or a bundle of ZIPs) or a prepared pack. Importing a newer copy of the same ZIP updates it and keeps your favourites.'));
-  const fileIn = el('input', { type: 'file', accept: '.zip,application/zip', hidden: true });
+  const imp = el('section', {}, el('h2', {}, 'Import a sticker pack or sets file'),
+    el('p', {}, 'Pick any sticker .zip from Files: a Goodnotes sticker ZIP (folders of PNGs, or a bundle of ZIPs) or a prepared pack. Importing a newer copy of the same ZIP updates it and keeps your favourites.'),
+    el('p', {}, S.sets ? `Sets file: ${S.sets.sets.length} entities, built ${S.sets.built || '?'}. Pick a newer “Sticker sets.json” to replace it.` :
+      'Sets: pick “Sticker sets.json” here to get the Sets tab (stickers for the entity you are studying).'));
+  const fileIn = el('input', { type: 'file', accept: '.zip,.json,application/zip,application/json', hidden: true });
   fileIn.addEventListener('change', () => { if (fileIn.files[0]) previewImport(fileIn.files[0], imp); fileIn.value = ''; });
   imp.append(fileIn, el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => fileIn.click() }, 'Choose pack…')));
   w.append(imp);
@@ -310,6 +315,7 @@ async function renderLib() {
   for (const s of ['S', 'M', 'L']) sz.append(el('button', { class: S.settings.size === s ? 'primary' : '', onclick: () => { S.settings.size = s; DB.kvSet('settings', S.settings); render(); } }, s));
   set.append(sz);
   w.append(set);
+  w.append(Live.panel());
 
   const bk = el('section', {}, el('h2', {}, 'Backup of favourites and settings'),
     el('p', {}, 'Stickers themselves are backed up by keeping the pack files. This saves only your favourites, recents and settings.'));
@@ -332,7 +338,7 @@ async function renderLib() {
     el('p', {}, 'Updates never touch your stickers or favourites.'),
     el('div', { class: 'row' }, el('button', { onclick: forceUpdate }, 'Check for update')));
   w.append(upd);
-  w.append(el('p', { class: 'sub' }, 'Sticker Browser v' + VERSION + ' · works offline · nothing leaves this iPad'));
+  w.append(el('p', { class: 'sub' }, 'Sticker Browser v' + VERSION + ' · works offline · ' + (Live.on() ? 'only sticker codes leave this device, when you tap 📲' : 'nothing leaves this device')));
 }
 
 async function forceUpdate() {
@@ -398,6 +404,11 @@ async function previewImport(file, box) {
   box.querySelectorAll('.imp').forEach(x => x.remove());
   const out = el('div', { class: 'imp' }); box.append(out);
   out.append(el('p', {}, 'Reading ' + file.name + '…'));
+  if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+    try { await importSets(JSON.parse(await file.text())); out.textContent = ''; out.append(el('p', {}, 'Sets loaded. Open the Sets tab.')); }
+    catch (e) { out.textContent = ''; out.append(el('p', { class: 'warn' }, 'Cannot use this file: ' + e.message)); }
+    return;
+  }
   let z, m;
   try {
     z = await Zip.open(file);
@@ -536,13 +547,14 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);
   S.byId = new Map(S.recs.map(r => [r.id, r]));
   S.packs = await DB.all('packs');
   buildTree();
+  buildCodes();
 }
 async function boot() {
   try { await DB.open(); }
@@ -552,6 +564,8 @@ async function boot() {
   S.recents = await DB.kvGet('recents', []);
   S.settings = Object.assign(S.settings, await DB.kvGet('settings', {}));
   await loadAll();
+  await loadSets();
+  Live.load();
   $('#q').value = S.ui.q || '';
   render();
 }
@@ -566,6 +580,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click
 }));
 $('#copy').addEventListener('click', copySel);
 $('#share').addEventListener('click', shareSel);
+$('#send').addEventListener('click', () => Live.sendSel());
 $('#fav').addEventListener('click', toggleFav);
 $('#dclose').addEventListener('click', () => { $('#detail').hidden = true; S.sel = null; document.querySelectorAll('.cell.sel').forEach(c => c.classList.remove('sel')); });
 document.addEventListener('keydown', e => {
