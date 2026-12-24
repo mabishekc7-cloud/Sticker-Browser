@@ -547,7 +547,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);

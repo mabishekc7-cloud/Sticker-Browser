@@ -32,6 +32,10 @@ SYN = {'DIAPHORESIS': ['sweating', 'sweats'], 'UNINTENTIONAL WEIGHT LOSS': ['wei
        'EPISTAXIS': ['nosebleed'], 'HAEMOPTYSIS': ['coughing blood'], 'JAUNDICE': ['icterus'],
        'LYMPHADENOPATHY': ['lymph node enlargement', 'enlarged lymph nodes'], 'ASTHENIA': ['weakness'],
        'MALAISE': ['tiredness'], 'FATIGUE': ['tiredness'], 'HEADACHE': ['headaches']}
+SX_PREFIXES = set()        # code prefixes of symptom/sign stickers (collection "Sx ..." in the index)
+# Symptom and sign stickers count only on clinical lines, not in histology, stains or pathogenesis
+# ("pale oedema fluid" in microcysts is not the oedema sign).
+SX_RANKS = {1, 4, 6, 7}
 QUAL = ('unintentional ', 'convulsive ', 'persistent ', 'recurrent ')
 GENERIC_SHARE = 0.08   # a term found on more than this share of cards counts only in definitions
 
@@ -66,6 +70,7 @@ def read_index(path, stickers, links):
                 continue
             s = stickers.setdefault(code, {'label': label, 'alias': set(), 'loc': code.startswith('LOC-')})
             s['label'] = label
+            s['sx'] = (row.get('collection') or '').startswith('Sx ')
             for a in re.split(r'[;|]', row.get('aliases') or ''):
                 if a.strip():
                     s['alias'].add(a.strip())
@@ -81,8 +86,9 @@ def scan(path, stickers):
         stem = os.path.splitext(os.path.basename(name))[0]
         m = ID_RE.match(stem)
         if m and name.lower().endswith('.png') and m.group(1) not in stickers:
+            pre = m.group(1).rsplit('-', 1)[0]
             stickers[m.group(1)] = {'label': m.group(2).replace('_', ' ').replace(' - ', ' '), 'alias': set(),
-                                    'loc': m.group(1).startswith('LOC-')}
+                                    'loc': m.group(1).startswith('LOC-'), 'sx': pre in SX_PREFIXES}
 
     def walk_zip(zf):
         for n in zf.namelist():
@@ -122,6 +128,7 @@ def main():
     stickers, links = {}, collections.defaultdict(set)
     for p in a.index:
         read_index(p, stickers, links)
+    SX_PREFIXES.update(c.rsplit('-', 1)[0] for c, s in stickers.items() if s.get('sx'))
     for p in a.scan:
         scan(p, stickers)
 
@@ -174,7 +181,10 @@ def main():
     for e, ls in lines.items():
         for code, pat in pats.items():
             best = None
+            sx = stickers[code].get('sx')
             for rk, i, grp, t, nt in ls:
+                if sx and rk not in SX_RANKS:
+                    continue
                 if pat.search(nt) and (best is None or (rk, i) < best[:2]):
                     best = (rk, i, grp, snip(t))
             if best:
@@ -186,6 +196,34 @@ def main():
             if generic and not re.search(r'definition|what', b[2], re.I):
                 continue
             out[e].setdefault(code, b)
+
+    # two stickers with the same name on one card (e.g. the oedema sign and the oedema core term): keep one,
+    # the sign on clinical lines and the core term elsewhere
+    for e, items in out.items():
+        bylab = collections.defaultdict(list)
+        for c in items:
+            bylab[norm(stickers[c]['label']) if c in stickers else c].append(c)
+        for cs in bylab.values():
+            if len(cs) < 2:
+                continue
+            def pref(c):
+                rk = items[c][0]
+                clin = rk in (1, 6, 7)
+                return (0 if bool(stickers.get(c, {}).get('sx')) == clin else 1, items[c][0], items[c][1], c)
+            for c in sorted(cs, key=pref)[1:]:
+                del items[c]
+
+    # a short sticker inside a longer one on the same line ("ACUTE" inside "ACUTE PAIN"): keep the longer one
+    for e, items in out.items():
+        byline = collections.defaultdict(list)
+        for c, v in items.items():
+            if v[1] >= 0 and c in stickers:
+                byline[v[1]].append(c)
+        for cs in byline.values():
+            labs = {c: ' ' + norm(stickers[c]['label']) + ' ' for c in cs}
+            for c in cs:
+                if any(o != c and len(labs[o]) > len(labs[c]) and labs[c] in labs[o] for o in cs):
+                    items.pop(c, None)
 
     groups, gi = [], {}
     def g(name):
