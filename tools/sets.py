@@ -36,6 +36,7 @@ SX_PREFIXES = set()        # code prefixes of symptom/sign stickers (collection 
 # Symptom and sign stickers count only on clinical lines, not in histology, stains or pathogenesis
 # ("pale oedema fluid" in microcysts is not the oedema sign).
 SX_RANKS = {1, 4, 6, 7}
+NEG = re.compile(r' (?:no|not|absent|without|lacks?|lacking|never|unlike|rather than|instead of) ')
 QUAL = ('unintentional ', 'convulsive ', 'persistent ', 'recurrent ')
 GENERIC_SHARE = 0.08   # a term found on more than this share of cards counts only in definitions
 
@@ -64,8 +65,8 @@ def label_terms(label, extra=()):
 def read_index(path, stickers, links):
     with open(path, encoding='utf-8-sig', newline='') as f:
         for row in csv.DictReader(f):
-            code = (row.get('id') or row.get('LOC id') or '').strip()
-            label = (row.get('label') or row.get('Location term (sticker label)') or '').strip()
+            code = (row.get('id') or row.get('ID') or row.get('LOC id') or '').strip()
+            label = (row.get('label') or row.get('Label') or row.get('Location term (sticker label)') or '').strip()
             if not code or not label:
                 continue
             s = stickers.setdefault(code, {'label': label, 'alias': set(), 'loc': code.startswith('LOC-')})
@@ -81,14 +82,15 @@ def read_index(path, stickers, links):
                     links[name].add(code)
 
 
-def scan(path, stickers):
+def scan(path, stickers, labels=None):
     def add(name):
         stem = os.path.splitext(os.path.basename(name))[0]
         m = ID_RE.match(stem)
         if m and name.lower().endswith('.png') and m.group(1) not in stickers:
-            pre = m.group(1).rsplit('-', 1)[0]
-            stickers[m.group(1)] = {'label': m.group(2).replace('_', ' ').replace(' - ', ' '), 'alias': set(),
-                                    'loc': m.group(1).startswith('LOC-'), 'sx': pre in SX_PREFIXES}
+            code = m.group(1); pre = code.rsplit('-', 1)[0]
+            in_sx = any(part.startswith('Sx ') for part in name.replace('\\', '/').split('/'))
+            stickers[code] = {'label': (labels or {}).get(code) or m.group(2).replace('_', ' ').replace(' - ', ' '),
+                              'alias': set(), 'loc': code.startswith('LOC-'), 'sx': in_sx or pre in SX_PREFIXES}
 
     def walk_zip(zf):
         for n in zf.namelist():
@@ -109,7 +111,7 @@ def scan(path, stickers):
                 except zipfile.BadZipFile:
                     pass
             else:
-                add(fn)
+                add(os.path.relpath(p, path))
 
 
 def snip(t, n=110):
@@ -122,6 +124,8 @@ def main():
     ap.add_argument('--factdb', required=True)
     ap.add_argument('--index', action='append', default=[])
     ap.add_argument('--scan', action='append', default=[])
+    ap.add_argument('--labels', action='append', default=[],
+                    help='CSV (ID,Label) giving names for scanned stickers only; codes not drawn yet are left out')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
 
@@ -129,8 +133,15 @@ def main():
     for p in a.index:
         read_index(p, stickers, links)
     SX_PREFIXES.update(c.rsplit('-', 1)[0] for c, s in stickers.items() if s.get('sx'))
+    labels = {}
+    for p in a.labels:
+        with open(p, encoding='utf-8-sig', newline='') as f:
+            for row in csv.DictReader(f):
+                c = (row.get('ID') or row.get('id') or '').strip(); l = (row.get('Label') or row.get('label') or '').strip()
+                if c and l:
+                    labels[c] = l
     for p in a.scan:
-        scan(p, stickers)
+        scan(p, stickers, labels)
 
     db = json.load(open(a.factdb, encoding='utf-8'))
     ents = [e for e in db['ents'] if e.get('kind') == 'entity']
@@ -185,7 +196,12 @@ def main():
             for rk, i, grp, t, nt in ls:
                 if sx and rk not in SX_RANKS:
                     continue
-                if pat.search(nt) and (best is None or (rk, i) < best[:2]):
+                if 'ddx' in grp.lower() or 'differential' in grp.lower() or nt.startswith(' differential'):
+                    continue                           # differential lines describe the look-alike, not this entity
+                mm = pat.search(nt)
+                if mm and NEG.search(nt[max(0, mm.start() - 40):mm.end() + 40]):
+                    continue                           # "rosettes usually absent", "no pain"
+                if mm and (best is None or (rk, i) < best[:2]):
                     best = (rk, i, grp, snip(t))
             if best:
                 hits[code][e] = best
