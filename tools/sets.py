@@ -36,6 +36,9 @@ SX_PREFIXES = set()        # code prefixes of symptom/sign stickers (collection 
 # Symptom and sign stickers count only on clinical lines, not in histology, stains or pathogenesis
 # ("pale oedema fluid" in microcysts is not the oedema sign).
 SX_RANKS = {1, 4, 6, 7}
+# Gross-description stickers (Family "Gross" in the label CSV) count only on gross lines
+# ("Black / pigmented" must not come from "higher in Black people").
+GROSS_CODES = set()
 NEG = re.compile(r' (?:no|not|absent|without|lacks?|lacking|never|unlike|rather than|instead of) ')
 QUAL = ('unintentional ', 'convulsive ', 'persistent ', 'recurrent ')
 GENERIC_SHARE = 0.08   # a term found on more than this share of cards counts only in definitions
@@ -140,6 +143,8 @@ def main():
                 c = (row.get('ID') or row.get('id') or '').strip(); l = (row.get('Label') or row.get('label') or '').strip()
                 if c and l:
                     labels[c] = l
+                if c and (row.get('Family') or '').strip().lower() == 'gross':
+                    GROSS_CODES.add(c)
     for p in a.scan:
         scan(p, stickers, labels)
 
@@ -192,9 +197,12 @@ def main():
     for e, ls in lines.items():
         for code, pat in pats.items():
             best = None
-            sx = stickers[code].get('sx')
+            sx = stickers[code].get('sx'); gross = code in GROSS_CODES
             for rk, i, grp, t, nt in ls:
                 if sx and rk not in SX_RANKS:
+                    continue
+                sub = grp.split(' · ', 1)[1].lower() if ' · ' in grp else ''
+                if gross and rk != 7 and not (rk == 2 and (not sub or 'gross' in sub or 'macro' in sub)):
                     continue
                 if 'ddx' in grp.lower() or 'differential' in grp.lower() or nt.startswith(' differential'):
                     continue                           # differential lines describe the look-alike, not this entity
