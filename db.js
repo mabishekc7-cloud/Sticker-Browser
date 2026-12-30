@@ -22,19 +22,31 @@ const DB = (() => {
   }
   const st = (name, mode = 'readonly') => db.transaction(name, mode).objectStore(name);
   const all = name => req(st(name).getAll());
-  const get = (name, key) => req(st(name).get(key));
+  // Images are stored as plain bytes ({buf, type}): Safari sometimes fails to store Blobs read from a
+  // Files/iCloud ZIP ("Stopped: null" mid-import). Older entries hold {blob}; both read back as {blob}.
+  const asBlob = x => x && x.buf ? { id: x.id, blob: new Blob([x.buf], { type: x.type || 'image/png' }) } : x;
+  const get = (name, key) => req(st(name).get(key)).then(x => (name === 'img' || name === 'th') ? asBlob(x) : x);
   async function kvGet(k, dflt) { const r = await get('kv', k); return r ? r.v : dflt; }
   function kvSet(k, v) { return req(st('kv', 'readwrite').put({ k, v })); }
-  // Write one batch of fully-read records atomically.
-  function putBatch(items) {
+  // Write one batch of fully-read records atomically (images as bytes, see asBlob).
+  async function putBatch(items) {
+    const rows = [];
+    for (const it of items) {
+      rows.push({ rec: it.rec,
+        img: { id: it.rec.id, buf: await it.img.arrayBuffer(), type: it.img.type || 'image/png' },
+        th: { id: it.rec.id, buf: await it.th.arrayBuffer(), type: it.th.type || 'image/png' } });
+    }
     return new Promise((ok, no) => {
       const t = db.transaction(['rec', 'img', 'th'], 'readwrite');
-      for (const it of items) {
-        t.objectStore('rec').put(it.rec);
-        t.objectStore('img').put({ id: it.rec.id, blob: it.img });
-        t.objectStore('th').put({ id: it.rec.id, blob: it.th });
+      let first = null;
+      const note = ev => { if (!first && ev.target && ev.target.error) first = ev.target.error; };
+      for (const r of rows) {
+        t.objectStore('rec').put(r.rec).onerror = note;
+        t.objectStore('img').put(r.img).onerror = note;
+        t.objectStore('th').put(r.th).onerror = note;
       }
-      t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error('Storage write aborted (iPad storage full?)'));
+      const fail = () => { const e = first || t.error; no(e || Object.assign(new Error('the iPad refused to save (storage full?)'), { name: 'QuotaExceededError' })); };
+      t.oncomplete = ok; t.onerror = fail; t.onabort = fail;
     });
   }
   // Metadata only (labels, folders), for stickers whose images are already stored.

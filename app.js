@@ -458,10 +458,11 @@ async function previewImport(file, box) {
     stat.textContent = 'Starting…';
     try { await runImport(); }
     catch (e) {
-      const full = e && (e.name === 'QuotaExceededError' || /quota|full|abort/i.test(e.message || ''));
-      stat.textContent = (full ? 'Stopped: storage is full. Free some iPad storage or remove a pack, then import again. ' : 'Stopped: ') + (e && (e.message || e.name) || e) + '. What was imported so far is kept; import the same ZIP again to finish.';
-      stat.classList.add('warn');
       try { await loadAll(); buildTree(); } catch (e2) {}
+      const kept = S.recs.filter(r => r.pack === m.packId).length;
+      stat.textContent = (isFull(e) ? 'Stopped: the iPad has no more room for this app. Free some iPad storage or remove a pack, then import again.' : 'Stopped: ' + errText(e) + '.') +
+        ` ${kept} of ${m.count} stickers of this pack are saved; import the same ZIP again to add the rest. Library now ${S.recs.length} stickers.`;
+      stat.classList.add('warn');
     }
     go.disabled = false;
   });
@@ -495,7 +496,17 @@ async function previewImport(file, box) {
           items.push({ rec: recOf(r, m.packId), img: ib, th: tb });
         } catch (e) { bad.push(r.id + ': ' + e.message); }
       }
-      await DB.putBatch(items);   // a storage error stops the import and is shown by the caller
+      try { await DB.putBatch(items); }
+      catch (e) {
+        if (isFull(e)) throw e;
+        // one bad picture should not stop the rest: save this batch one by one
+        const keep = [];
+        for (const it of items) {
+          try { await DB.putBatch([it]); keep.push(it); }
+          catch (e2) { if (isFull(e2)) throw e2; bad.push(it.rec.id + ': ' + errText(e2)); }
+        }
+        items.length = 0; items.push(...keep);
+      }
       done += items.length;
       bar.firstChild.style.width = Math.round(100 * (i + 8) / todo.length) + '%';
       stat.textContent = `${Math.min(i + 8, todo.length)} / ${todo.length}`;
@@ -514,6 +525,8 @@ async function previewImport(file, box) {
   }
 }
 
+function errText(e) { return e ? [e.name, e.message].filter(Boolean).join(': ') || String(e) : 'unknown error'; }
+function isFull(e) { return !!e && (e.name === 'QuotaExceededError' || /quota|no space|disk|full/i.test(e.message || '')); }
 function cleanName(n) {
   return n.replace(/\.zip$/i, '').replace(/\s*\(\d{4}-\d{2}-\d{2}\)(\(\d+\))?/g, '').replace(/\s*\(\d+\)$/, '')
     .replace(/,\s*\d+\s+(stickers?|structures?)\b.*$/i, '').replace(/^IHC Sets? - /, '').trim();
@@ -562,7 +575,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.2';
+const VERSION = '0.4.3';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);
