@@ -16,14 +16,12 @@ const Shrink = (() => {
   }
 
   // Median cut over RGBA. Fully transparent pixels all share entry 0.
-  function palette(px, maxColors) {
-    const n = px.length >> 2, step = Math.max(1, Math.floor(n / 120000));
-    const sample = [];
-    for (let i = 0; i < n; i += step) { const a = px[i * 4 + 3]; if (a) sample.push(i * 4); }
-    if (!sample.length) return [[0, 0, 0, 0]];
+  // Median cut over a sample of pixel offsets; returns up to maxColors RGBA colours.
+  function palette(px, sample, maxColors) {
+    if (!sample.length) return [];
     let boxes = [sample];
     const range = (b, c) => { let lo = 255, hi = 0; for (const o of b) { const v = px[o + c]; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
-    while (boxes.length < maxColors - 1) {
+    while (boxes.length < maxColors) {
       let bi = -1, best = 0, bc = 0;
       for (let i = 0; i < boxes.length; i++) {
         if (boxes[i].length < 2) continue;
@@ -34,7 +32,7 @@ const Shrink = (() => {
       const mid = b.length >> 1;
       boxes.splice(bi, 1, b.slice(0, mid), b.slice(mid));
     }
-    const pal = [[0, 0, 0, 0]];
+    const pal = [];
     for (const b of boxes) {
       let r = 0, g = 0, bl = 0, a = 0;
       for (const o of b) { r += px[o]; g += px[o + 1]; bl += px[o + 2]; a += px[o + 3]; }
@@ -77,23 +75,121 @@ const Shrink = (() => {
     parts.push(chunk('IDAT', await zlib(raw)), chunk('IEND', new Uint8Array(0)));
     return new Blob(parts, { type: 'image/png' });
   }
+  // Largest colour change of any 8x8 patch, as seen on white paper (0-255 per channel).
+  const LIMIT = 6;
+  let last = null;
+  function blockError(px, w, h, at) {
+    const bw = w >> 3, bh = h >> 3; let worst = 0;
+    // checked as seen on white paper and on dark paper
+    const acc = new Float64Array(bw * 3), acd = new Float64Array(bw * 3);
+    for (let by = 0; by < bh; by++) {
+      acc.fill(0); acd.fill(0);
+      for (let y = by * 8; y < by * 8 + 8; y++) for (let x = 0; x < bw * 8; x++) {
+        const i = y * w + x, o = i * 4, p = at(i, o), a = px[o + 3] / 255, b = p[3] / 255, k = (x >> 3) * 3;
+        for (let c = 0; c < 3; c++) { const d = px[o + c] * a - p[c] * b; acc[k + c] += d + 255 * (b - a); acd[k + c] += d + 40 * (b - a); }
+      }
+      for (let k = 0; k < acc.length; k++) { const v = Math.max(Math.abs(acc[k]), Math.abs(acd[k])) / 64; if (v > worst) worst = v; }
+    }
+    return worst;
+  }
   const supported = () => typeof CompressionStream !== 'undefined' && typeof createImageBitmap !== 'undefined';
   // Returns a smaller PNG, or the original if shrinking would not help or is not possible here.
+  async function pixels(blob) {
+    let bmp;
+    try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+    catch (e) { bmp = await createImageBitmap(blob); }
+    const w = bmp.width, h = bmp.height;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close && bmp.close();
+    const px = g.getImageData(0, 0, w, h).data;
+    c.width = c.height = 0;
+    return { w, h, px };
+  }
+  function quantize(px, w, h) {
+    const n = w * h, step = Math.max(1, Math.floor(n / 150000)), sample = [];
+    for (let i = 0; i < n; i += step) if (px[i * 4 + 3]) sample.push(i * 4);
+    // pass 1: main colours; pass 2: extra colours for pixels pass 1 matched badly
+    // (small colour-coded parts, pale fills), so rare colours are not swallowed.
+    let pal = [[0, 0, 0, 0]].concat(palette(px, sample, 168));
+    let idx = mapPixels(px, pal);
+    const bad = [];
+    for (let i = 0; i < n; i++) {
+      const o = i * 4; if (!px[o + 3]) continue; const p = pal[idx[i]];
+      const dr = p[0] - px[o], dg = p[1] - px[o + 1], db = p[2] - px[o + 2], da = p[3] - px[o + 3];
+      if (2 * dr * dr + 4 * dg * dg + db * db + 3 * da * da > 500) bad.push(o);
+    }
+    if (bad.length) {
+      const bs = bad.length > 60000 ? bad.filter((_, k) => k % Math.ceil(bad.length / 60000) === 0) : bad;
+      pal = pal.concat(palette(px, bs, 255 - pal.length));
+      idx = mapPixels(px, pal);
+    }
+    return { pal, idx };
+  }
+  // Smaller PNG with up to 256 colours, or the original if that would change any patch visibly.
   async function png(blob) {
     if (!supported()) return blob;
     try {
-      let bmp;
-      try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
-      catch (e) { bmp = await createImageBitmap(blob); }
-      const w = bmp.width, h = bmp.height;
-      const c = document.createElement('canvas'); c.width = w; c.height = h;
-      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close && bmp.close();
-      const px = g.getImageData(0, 0, w, h).data;
-      c.width = c.height = 0;
-      const pal = palette(px, 256);
-      const out = await encode(w, h, pal, mapPixels(px, pal));
-      return out.size < blob.size * 0.9 ? out : blob;
+      const { w, h, px } = await pixels(blob);
+      const { pal, idx } = quantize(px, w, h);
+      const err = blockError(px, w, h, (i, o) => pal[idx[i]]);
+      last = { err, kept: err > LIMIT, kind: 'png' };
+      if (err > LIMIT) return blob;
+      const out = await encode(w, h, pal, idx);
+      last.kept = !(out.size < blob.size * 0.9);
+      return last.kept ? blob : out;
     } catch (e) { return blob; }
   }
-  return { png, supported };
+  const toBlob = (c, type, q) => new Promise(ok => c.toBlob(ok, type, q));
+  // Best stored form of a sticker: {kind:'png', blob} (256 colours), {kind:'jpa', jpg, alpha}
+  // (photo-quality colours + exact transparency mask), or {kind:'orig', blob}. Each form is decoded
+  // again and compared patch by patch with the original before it is accepted.
+  async function pack(blob) {
+    if (!supported()) return { kind: 'orig', blob };
+    try {
+      const { w, h, px } = await pixels(blob);
+      const { pal, idx } = quantize(px, w, h);
+      const e1 = blockError(px, w, h, (i, o) => pal[idx[i]]);
+      if (e1 <= LIMIT) {
+        const out = await encode(w, h, pal, idx);
+        if (out.size < blob.size * 0.9) { last = { kind: 'png', err: e1 }; return { kind: 'png', blob: out }; }
+      }
+      // colours: JPEG at high quality (transparent pixels painted white so edges stay clean)
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      const rgb = new ImageData(w, h); const d = rgb.data;
+      for (let o = 0; o < px.length; o += 4) {
+        if (px[o + 3]) { d[o] = px[o]; d[o + 1] = px[o + 1]; d[o + 2] = px[o + 2]; } else d[o] = d[o + 1] = d[o + 2] = 255;
+        d[o + 3] = 255;
+      }
+      g.putImageData(rgb, 0, 0);
+      // own encoder (full colour detail, no colour subsampling), so iPad and PC give the same result
+      const jpg = new Blob([JpegEnc(rgb, QJ)], { type: 'image/jpeg' });
+      const jb = await createImageBitmap(jpg); g.drawImage(jb, 0, 0); jb.close && jb.close();
+      const back = g.getImageData(0, 0, w, h).data; c.width = c.height = 0;
+      const e2 = blockError(px, w, h, (i, o) => [back[o], back[o + 1], back[o + 2], px[o + 3]]);
+      // transparency: exact, as a grey-level PNG
+      const ai = new Uint8Array(w * h); for (let i = 0; i < ai.length; i++) ai[i] = px[i * 4 + 3];
+      const alpha = await encode(w, h, GREYS, ai);
+      if (e2 <= LIMIT && jpg && jpg.type === 'image/jpeg' && jpg.size + alpha.size < blob.size * 0.8) {
+        last = { kind: 'jpa', err: e2, e1 }; return { kind: 'jpa', jpg, alpha };
+      }
+      last = { kind: 'orig', err: Math.min(e1, e2), e1, e2 };
+      return { kind: 'orig', blob };
+    } catch (e) { last = { kind: 'orig', err: -1, msg: String(e) }; return { kind: 'orig', blob }; }
+  }
+  const GREYS = Array.from({ length: 256 }, (_, i) => [i, i, i, 255]);
+  const QJ = 90;
+  // Rebuild the full PNG from the stored colours + transparency mask (for copy, view, export).
+  async function compose(jpgBuf, alphaBuf) {
+    const jb = await createImageBitmap(new Blob([jpgBuf], { type: 'image/jpeg' }));
+    const w = jb.width, h = jb.height;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(jb, 0, 0); jb.close && jb.close();
+    const im = g.getImageData(0, 0, w, h);
+    const a = (await pixels(new Blob([alphaBuf], { type: 'image/png' }))).px;
+    for (let o = 0; o < im.data.length; o += 4) im.data[o + 3] = a[o];
+    g.putImageData(im, 0, 0);
+    const out = await toBlob(c, 'image/png'); c.width = c.height = 0; return out;
+  }
+  return { png, pack, compose, supported, last: () => last, LIMIT };
 })();

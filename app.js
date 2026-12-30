@@ -314,6 +314,7 @@ async function renderLib() {
   };
   set.append(chk('quick', 'Quick copy: one tap copies (otherwise tap selects, second tap copies)'));
   set.append(chk('labels', 'Show names under thumbnails'));
+  set.append(chk('fullSize', 'Import pictures at full size (no smaller copies)'));
   const sz = el('div', { class: 'row' }, 'Thumbnail size:');
   for (const s of ['S', 'M', 'L']) sz.append(el('button', { class: S.settings.size === s ? 'primary' : '', onclick: () => { S.settings.size = s; DB.kvSet('settings', S.settings); render(); } }, s));
   set.append(sz);
@@ -448,6 +449,8 @@ async function previewImport(file, box) {
   if (clash.length) out.append(el('p', { class: 'warn' }, `${clash.length} sticker ids already belong to another pack and will be skipped (e.g. ${clash.slice(0, 3).map(r => r.id).join(', ')}).`));
   const bar = el('div', { class: 'bar' }, el('i')); const stat = el('p');
   let cancel = false;
+  const fullC = el('input', { type: 'checkbox' }); fullC.checked = !!S.settings.fullSize;
+  out.append(el('label', {}, fullC, ' Full size: keep the original pictures (uses about 3 to 4 times more room; also puts back full-size pictures for stickers of this ZIP that were made smaller)'));
   const go = el('button', { class: 'primary' }, 'Import');
   const stop = el('button', { onclick: () => { cancel = true; } }, 'Cancel');
   out.append(el('div', { class: 'row' }, go, stop), bar, stat);
@@ -474,7 +477,7 @@ async function previewImport(file, box) {
     if (rootIn) { const root = rootIn.value.split('/').map(s => s.trim()).filter(Boolean); for (const r of m.records) r.path = root.concat(r.sub); }
     if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch (e) {} }
     const todo = [...fresh, ...changed];
-    let done = 0, bad = [];
+    let done = 0, bad = [], redo = 0;
     await DB.putPack({ id: m.packId, name: m.name, count: m.count, bytes: m.bytes, created: m.created, imported: Date.now(), partial: true });
     // unchanged images: refresh only their labels and folders (images stay as stored)
     stat.textContent = `Checking ${same.length} stickers already here…`;
@@ -482,7 +485,15 @@ async function previewImport(file, box) {
       const part = same.slice(i, i + 200);
       const have = await DB.haveImages(part.map(r => r.id));
       const recs = [];
-      for (const r of part) { if (have.has(r.id)) recs.push(recOf(r, m.packId)); else todo.push(r); }
+      for (const r of part) {
+        let ok = have.has(r.id);
+        if (ok) {
+          const row = await DB.raw('img', r.id);
+          if (fullC.checked) ok = !(row && row.s);          // made smaller: put the original back
+          else if (row && row.s && !row.q) ok = false;       // made smaller by v0.4.4 without the check: redo
+        }
+        if (ok) recs.push(recOf(r, m.packId)); else { todo.push(r); redo++; }
+      }
       if (recs.length) await DB.putRecs(recs);
     }
     for (let i = 0; i < todo.length && !cancel; i += 8) {
@@ -498,9 +509,10 @@ async function previewImport(file, box) {
           if (m.plain && h) r.sha256 = h;
           let tb = m.plain ? await makeThumb(ib) : await r._z.blob(r.th, /\.png$/i.test(r.th) ? 'image/png' : 'image/webp');
           // store a smaller copy (same pixels size, up to 256 colours, transparency kept)
-          const small = await Shrink.png(ib);
+          const full = fullC.checked;
+          const small = full ? ib : await Shrink.pack(ib);
           if (tb.type === 'image/png') tb = await Shrink.png(tb);
-          items.push({ rec: recOf(r, m.packId), img: small, th: tb, s: Shrink.supported() });
+          items.push({ rec: recOf(r, m.packId), img: small, th: tb, s: !full && Shrink.supported() });
         } catch (e) { bad.push(r.id + ': ' + e.message); }
       }
       try { await DB.putBatch(items); }
@@ -525,7 +537,7 @@ async function previewImport(file, box) {
     }
     await loadAll();
     stat.textContent = cancel ? `Cancelled after ${done} stickers. Import the pack again to finish.` :
-      `Done: ${done} imported, ${same.length} unchanged` + (bad.length ? `, ${bad.length} failed` : '') + '.';
+      `Done: ${done} imported, ${same.length - redo} unchanged` + (bad.length ? `, ${bad.length} failed` : '') + '.';
     if (bad.length) out.append(el('p', { class: 'warn' }, 'Failed: ' + bad.slice(0, 10).join('; ') + (bad.length > 10 ? ' …' : '')));
     buildTree();
     toast(cancel ? 'Import cancelled' : 'Import finished');
@@ -538,11 +550,11 @@ let shrinking = false;
 function shrinkBox(after) {
   const b = el('button', {}, 'Make library smaller');
   const st = el('p');
-  const box = el('div', {}, el('p', {}, 'Stores each sticker as a smaller copy that looks the same when pasted (about 5 times less room). Stickers, folders and favourites stay. You can keep using the app; leave this page open until it says Done. If it stops, tap again and it carries on.'), b, st);
+  const box = el('div', {}, el('p', {}, 'Stores each sticker as a smaller copy that looks the same when pasted (about 3 to 4 times less room). Each smaller copy is checked against the original, patch by patch, before it is kept; a sticker that would change keeps its original. Stickers, folders and favourites stay. You can keep using the app; leave this page open until it says Done. If it stops, tap again and it carries on.'), b, st);
   if (!Shrink.supported()) { b.disabled = true; st.textContent = 'This browser cannot do it (needs Safari 16.4 or newer).'; return box; }
   b.addEventListener('click', async () => {
     if (shrinking) return; shrinking = true; b.disabled = true;
-    let done = 0, saved = 0, skip = 0, fail = 0;
+    let done = 0, saved = 0, skip = 0, fail = 0, kept = 0, old44 = 0;
     try {
       st.textContent = 'Clearing leftovers…';
       const orph = await DB.dropOrphans();
@@ -550,19 +562,23 @@ function shrinkBox(after) {
       for (let i = 0; i < ids.length; i++) {
         for (const name of ['img', 'th']) {
           const row = await DB.raw(name, ids[i]);
+          if (row && row.s && !row.q && name === 'img') old44++;
           if (!row || row.s) { if (name === 'img') skip++; continue; }
           const blob = row.buf ? new Blob([row.buf], { type: row.type || 'image/png' }) : row.blob;
           if (!blob || !/png/.test(blob.type || 'image/png')) continue;
-          const small = await Shrink.png(blob);
+          const small = name === 'img' ? await Shrink.pack(blob) : await Shrink.png(blob);
+          const sz = small.kind === 'jpa' ? small.jpg.size + small.alpha.size : (small.blob || small).size;
+          const same = small === blob || small.kind === 'orig';
           try {
-            if (small === blob) await DB.putSmall(name, ids[i], blob);
-            else { await DB.putSmall(name, ids[i], small); saved += blob.size - small.size; }
+            await DB.putSmall(name, ids[i], small);
+            if (same) { if (name === 'img') kept++; } else saved += blob.size - sz;
           } catch (e) { if (isFull(e)) throw e; fail++; }
           if (name === 'img') done++;
         }
         if (i % 5 === 0) st.textContent = `${i + 1} / ${ids.length} · ${fmtMB(saved)} freed`;
       }
-      st.textContent = `Done: ${done} made smaller, ${skip} already small` + (fail ? `, ${fail} could not be changed` : '') + `, ${fmtMB(saved)} freed` + (orph ? `, ${orph} leftover pictures cleared` : '') + '.';
+      st.textContent = `Done: ${done - kept} made smaller, ${kept} kept full size (a smaller copy would change their colours), ${skip} already checked` + (fail ? `, ${fail} could not be changed` : '') + `, ${fmtMB(saved)} freed` + (orph ? `, ${orph} leftover pictures cleared` : '') + '.' +
+        (old44 ? ` ${old44} stickers were made smaller by the previous version without the colour check: import their ZIPs again and they are redone.` : '');
     } catch (e) {
       st.textContent = 'Stopped: ' + errText(e) + `. ${fmtMB(saved)} freed so far; tap again to carry on.`; st.classList.add('warn');
     }
@@ -621,7 +637,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.4';
+const VERSION = '0.4.5';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);

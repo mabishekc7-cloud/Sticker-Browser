@@ -24,8 +24,16 @@ const DB = (() => {
   const all = name => req(st(name).getAll());
   // Images are stored as plain bytes ({buf, type}): Safari sometimes fails to store Blobs read from a
   // Files/iCloud ZIP ("Stopped: null" mid-import). Older entries hold {blob}; both read back as {blob}.
-  const asBlob = x => x && x.buf ? { id: x.id, blob: new Blob([x.buf], { type: x.type || 'image/png' }) } : x;
+  // A row of kind 'jpa' holds colours (JPEG) + exact transparency mask (PNG); it is rebuilt into a PNG on reading.
+  const asBlob = async x => !x ? x : x.fmt === 'jpa' ? { id: x.id, blob: await Shrink.compose(x.buf, x.abuf) }
+    : x.buf ? { id: x.id, blob: new Blob([x.buf], { type: x.type || 'image/png' }) } : x;
   const get = (name, key) => req(st(name).get(key)).then(x => (name === 'img' || name === 'th') ? asBlob(x) : x);
+  // v: a Blob, or what Shrink.pack returns. s = 1: already checked/made smaller.
+  async function rowOf(id, v, s) {
+    if (v && v.kind === 'jpa') return { id, buf: await v.jpg.arrayBuffer(), abuf: await v.alpha.arrayBuffer(), type: 'image/jpeg', fmt: 'jpa', s: 1, q: 2 };
+    const b = v && v.kind ? v.blob : v;
+    return s ? { id, buf: await b.arrayBuffer(), type: b.type || 'image/png', s: 1, q: 2 } : { id, buf: await b.arrayBuffer(), type: b.type || 'image/png', s: 0 };
+  }
   async function kvGet(k, dflt) { const r = await get('kv', k); return r ? r.v : dflt; }
   function kvSet(k, v) { return req(st('kv', 'readwrite').put({ k, v })); }
   // Write one batch of fully-read records atomically (images as bytes, see asBlob).
@@ -33,8 +41,7 @@ const DB = (() => {
     const rows = [];
     for (const it of items) {
       rows.push({ rec: it.rec,
-        img: { id: it.rec.id, buf: await it.img.arrayBuffer(), type: it.img.type || 'image/png', s: it.s ? 1 : 0 },
-        th: { id: it.rec.id, buf: await it.th.arrayBuffer(), type: it.th.type || 'image/png', s: it.s ? 1 : 0 } });
+        img: await rowOf(it.rec.id, it.img, it.s), th: await rowOf(it.rec.id, it.th, it.s) });
     }
     return new Promise((ok, no) => {
       const t = db.transaction(['rec', 'img', 'th'], 'readwrite');
@@ -80,8 +87,8 @@ const DB = (() => {
   // Raw row (no Blob conversion), to see whether a picture is already made smaller (s: 1).
   const raw = (name, key) => req(st(name).get(key));
   // Replace one stored picture with its smaller copy, in its own small transaction.
-  async function putSmall(name, id, blob) {
-    const row = { id, buf: await blob.arrayBuffer(), type: 'image/png', s: 1 };
+  async function putSmall(name, id, v) {
+    const row = await rowOf(id, v, 1);
     return new Promise((ok, no) => {
       const t = db.transaction(name, 'readwrite'); let first = null;
       t.objectStore(name).put(row).onerror = ev => { first = ev.target.error; };
