@@ -447,22 +447,38 @@ async function previewImport(file, box) {
   const go = el('button', { class: 'primary' }, 'Import');
   const stop = el('button', { onclick: () => { cancel = true; } }, 'Cancel');
   out.append(el('div', { class: 'row' }, go, stop), bar, stat);
+  if (navigator.storage && navigator.storage.estimate) {
+    navigator.storage.estimate().then(e => {
+      if (e.quota && e.quota - (e.usage || 0) < need * 1.3)
+        stat.before(el('p', { class: 'warn' }, `This device may not have room: about ${fmtMB(Math.max(0, e.quota - (e.usage || 0)))} free for this app, this pack needs about ${fmtMB(need * 1.15)}. Free some iPad storage or remove an old pack first.`));
+    }).catch(() => {});
+  }
   go.addEventListener('click', async () => {
-    go.disabled = true;
+    go.disabled = true; cancel = false;
+    stat.textContent = 'Starting…';
+    try { await runImport(); }
+    catch (e) {
+      const full = e && (e.name === 'QuotaExceededError' || /quota|full|abort/i.test(e.message || ''));
+      stat.textContent = (full ? 'Stopped: storage is full. Free some iPad storage or remove a pack, then import again. ' : 'Stopped: ') + (e && (e.message || e.name) || e) + '. What was imported so far is kept; import the same ZIP again to finish.';
+      stat.classList.add('warn');
+      try { await loadAll(); buildTree(); } catch (e2) {}
+    }
+    go.disabled = false;
+  });
+  async function runImport() {
     if (rootIn) { const root = rootIn.value.split('/').map(s => s.trim()).filter(Boolean); for (const r of m.records) r.path = root.concat(r.sub); }
     if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch (e) {} }
     const todo = [...fresh, ...changed];
     let done = 0, bad = [];
     await DB.putPack({ id: m.packId, name: m.name, count: m.count, bytes: m.bytes, created: m.created, imported: Date.now(), partial: true });
-    // metadata-only refresh for unchanged images (labels or folders may have moved)
+    // unchanged images: refresh only their labels and folders (images stay as stored)
+    stat.textContent = `Checking ${same.length} stickers already here…`;
     for (let i = 0; i < same.length; i += 200) {
       const part = same.slice(i, i + 200);
-      const items = [];
-      for (const r of part) {
-        const im = await DB.get('img', r.id), th = await DB.get('th', r.id);
-        if (im && th) items.push({ rec: recOf(r, m.packId), img: im.blob, th: th.blob }); else todo.push(r);
-      }
-      await DB.putBatch(items);
+      const have = await DB.haveImages(part.map(r => r.id));
+      const recs = [];
+      for (const r of part) { if (have.has(r.id)) recs.push(recOf(r, m.packId)); else todo.push(r); }
+      if (recs.length) await DB.putRecs(recs);
     }
     for (let i = 0; i < todo.length && !cancel; i += 8) {
       const items = [];
@@ -479,8 +495,7 @@ async function previewImport(file, box) {
           items.push({ rec: recOf(r, m.packId), img: ib, th: tb });
         } catch (e) { bad.push(r.id + ': ' + e.message); }
       }
-      try { await DB.putBatch(items); }
-      catch (e) { stat.textContent = 'Stopped: ' + (e && e.message || e) + '. Free some iPad storage, then import again.'; cancel = true; break; }
+      await DB.putBatch(items);   // a storage error stops the import and is shown by the caller
       done += items.length;
       bar.firstChild.style.width = Math.round(100 * (i + 8) / todo.length) + '%';
       stat.textContent = `${Math.min(i + 8, todo.length)} / ${todo.length}`;
@@ -496,7 +511,7 @@ async function previewImport(file, box) {
     if (bad.length) out.append(el('p', { class: 'warn' }, 'Failed: ' + bad.slice(0, 10).join('; ') + (bad.length > 10 ? ' …' : '')));
     buildTree();
     toast(cancel ? 'Import cancelled' : 'Import finished');
-  });
+  }
 }
 
 function cleanName(n) {
@@ -547,7 +562,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);

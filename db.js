@@ -37,6 +37,27 @@ const DB = (() => {
       t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error('Storage write aborted (iPad storage full?)'));
     });
   }
+  // Metadata only (labels, folders), for stickers whose images are already stored.
+  function putRecs(recs) {
+    return new Promise((ok, no) => {
+      const t = db.transaction('rec', 'readwrite');
+      for (const r of recs) t.objectStore('rec').put(r);
+      t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error('Storage write aborted'));
+    });
+  }
+  // Which of these ids have both an image and a thumbnail stored (counts keys, never loads the images).
+  function haveImages(ids) {
+    return new Promise((ok, no) => {
+      const t = db.transaction(['img', 'th'], 'readonly'); const out = new Set(); let left = ids.length * 2;
+      const cnt = new Map();
+      if (!left) return ok(out);
+      for (const id of ids) for (const s of ['img', 'th']) {
+        const r = t.objectStore(s).count(id);
+        r.onsuccess = () => { if (r.result) { cnt.set(id, (cnt.get(id) || 0) + 1); if (cnt.get(id) === 2) out.add(id); } };
+      }
+      t.oncomplete = () => ok(out); t.onerror = () => no(t.error);
+    });
+  }
   function deleteIds(ids) {
     return new Promise((ok, no) => {
       const t = db.transaction(['rec', 'img', 'th'], 'readwrite');
@@ -46,5 +67,5 @@ const DB = (() => {
   }
   const putPack = p => req(st('packs', 'readwrite').put(p));
   const delPack = id => req(st('packs', 'readwrite').delete(id));
-  return { open, all, get, kvGet, kvSet, putBatch, deleteIds, putPack, delPack };
+  return { open, all, get, kvGet, kvSet, putBatch, putRecs, haveImages, deleteIds, putPack, delPack };
 })();
