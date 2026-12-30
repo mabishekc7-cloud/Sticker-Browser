@@ -294,9 +294,12 @@ async function renderLib() {
 
   const sto = el('section', {}, el('h2', {}, 'Storage'));
   w.append(sto);
-  if (navigator.storage && navigator.storage.estimate) {
-    navigator.storage.estimate().then(e => sto.append(el('p', {}, `Used by this app: ${fmtMB(e.usage || 0)}` + (e.quota ? ` · browser allowance about ${fmtMB(e.quota)}` : ''))));
-  }
+  const use = el('p'); sto.append(use);
+  const showUse = () => navigator.storage && navigator.storage.estimate && navigator.storage.estimate().then(e => {
+    use.textContent = `Used by this app: ${fmtMB(e.usage || 0)}` + (e.quota ? ` of the ${fmtMB(e.quota)} Safari allows it (this is Safari's limit for the app, not the iPad's free space).` : '.');
+  }).catch(() => {});
+  showUse();
+  sto.append(shrinkBox(showUse));
   if (navigator.storage && navigator.storage.persisted) {
     navigator.storage.persisted().then(p => sto.append(el('p', { class: p ? '' : 'warn' }, p ? 'Storage is marked persistent.' :
       'Storage is not marked persistent: keep your pack files in iCloud/OneDrive so you can re-import.')));
@@ -367,9 +370,10 @@ async function exportPack(p, btn) {
       const k = String(i++).padStart(5, '0');
       const thExt = (th.blob.type || '').includes('webp') ? 'webp' : 'png';
       await zw.add('img/' + k + '.png', im.blob);
+      const sha = await sha256hex(await im.blob.arrayBuffer());
       await zw.add('th/' + k + '.' + thExt, th.blob);
       out.push({ id: r.id, label: r.label, path: r.path, aliases: r.aliases || [], tags: r.tags || [],
-        img: 'img/' + k + '.png', th: 'th/' + k + '.' + thExt, sha256: r.sha256, w: r.w, h: r.h, bytes: im.blob.size });
+        img: 'img/' + k + '.png', th: 'th/' + k + '.' + thExt, sha256: sha || r.sha256, w: r.w, h: r.h, bytes: im.blob.size });
       if (i % 10 === 0) btn.textContent = 'Packing ' + i + '/' + recs.length;
     }
     const m = { format: 'sticker-pack', version: 1, packId: p.id, name: p.name, created: new Date().toISOString(),
@@ -450,7 +454,7 @@ async function previewImport(file, box) {
   if (navigator.storage && navigator.storage.estimate) {
     navigator.storage.estimate().then(e => {
       if (e.quota && e.quota - (e.usage || 0) < need * 1.3)
-        stat.before(el('p', { class: 'warn' }, `This device may not have room: about ${fmtMB(Math.max(0, e.quota - (e.usage || 0)))} free for this app, this pack needs about ${fmtMB(need * 1.15)}. Free some iPad storage or remove an old pack first.`));
+        stat.before(el('p', { class: 'warn' }, `This device may not have room: about ${fmtMB(Math.max(0, e.quota - (e.usage || 0)))} free for this app, this pack needs about ${fmtMB(need * 1.15)}. Use ⚙ › Storage › Make library smaller first.`));
     }).catch(() => {});
   }
   go.addEventListener('click', async () => {
@@ -460,7 +464,7 @@ async function previewImport(file, box) {
     catch (e) {
       try { await loadAll(); buildTree(); } catch (e2) {}
       const kept = S.recs.filter(r => r.pack === m.packId).length;
-      stat.textContent = (isFull(e) ? 'Stopped: the iPad has no more room for this app. Free some iPad storage or remove a pack, then import again.' : 'Stopped: ' + errText(e) + '.') +
+      stat.textContent = (isFull(e) ? 'Stopped: Safari\'s storage allowance for this app is full (the iPad itself can still have plenty of room). Go to ⚙ › Storage › Make library smaller, then import again.' : 'Stopped: ' + errText(e) + '.') +
         ` ${kept} of ${m.count} stickers of this pack are saved; import the same ZIP again to add the rest. Library now ${S.recs.length} stickers.`;
       stat.classList.add('warn');
     }
@@ -492,8 +496,11 @@ async function previewImport(file, box) {
           const h = await sha256hex(buf);
           if (h && r.sha256 && !m.plain && h !== r.sha256) throw new Error('checksum mismatch');
           if (m.plain && h) r.sha256 = h;
-          const tb = m.plain ? await makeThumb(ib) : await r._z.blob(r.th, /\.png$/i.test(r.th) ? 'image/png' : 'image/webp');
-          items.push({ rec: recOf(r, m.packId), img: ib, th: tb });
+          let tb = m.plain ? await makeThumb(ib) : await r._z.blob(r.th, /\.png$/i.test(r.th) ? 'image/png' : 'image/webp');
+          // store a smaller copy (same pixels size, up to 256 colours, transparency kept)
+          const small = await Shrink.png(ib);
+          if (tb.type === 'image/png') tb = await Shrink.png(tb);
+          items.push({ rec: recOf(r, m.packId), img: small, th: tb, s: Shrink.supported() });
         } catch (e) { bad.push(r.id + ': ' + e.message); }
       }
       try { await DB.putBatch(items); }
@@ -523,6 +530,45 @@ async function previewImport(file, box) {
     buildTree();
     toast(cancel ? 'Import cancelled' : 'Import finished');
   }
+}
+
+// Make every stored picture smaller (same pixel size, up to 256 colours, transparency kept),
+// one at a time, and clear pictures left behind with no sticker. Safe to stop and run again.
+let shrinking = false;
+function shrinkBox(after) {
+  const b = el('button', {}, 'Make library smaller');
+  const st = el('p');
+  const box = el('div', {}, el('p', {}, 'Stores each sticker as a smaller copy that looks the same when pasted (about 5 times less room). Stickers, folders and favourites stay. You can keep using the app; leave this page open until it says Done. If it stops, tap again and it carries on.'), b, st);
+  if (!Shrink.supported()) { b.disabled = true; st.textContent = 'This browser cannot do it (needs Safari 16.4 or newer).'; return box; }
+  b.addEventListener('click', async () => {
+    if (shrinking) return; shrinking = true; b.disabled = true;
+    let done = 0, saved = 0, skip = 0, fail = 0;
+    try {
+      st.textContent = 'Clearing leftovers…';
+      const orph = await DB.dropOrphans();
+      const ids = S.recs.map(r => r.id);
+      for (let i = 0; i < ids.length; i++) {
+        for (const name of ['img', 'th']) {
+          const row = await DB.raw(name, ids[i]);
+          if (!row || row.s) { if (name === 'img') skip++; continue; }
+          const blob = row.buf ? new Blob([row.buf], { type: row.type || 'image/png' }) : row.blob;
+          if (!blob || !/png/.test(blob.type || 'image/png')) continue;
+          const small = await Shrink.png(blob);
+          try {
+            if (small === blob) await DB.putSmall(name, ids[i], blob);
+            else { await DB.putSmall(name, ids[i], small); saved += blob.size - small.size; }
+          } catch (e) { if (isFull(e)) throw e; fail++; }
+          if (name === 'img') done++;
+        }
+        if (i % 5 === 0) st.textContent = `${i + 1} / ${ids.length} · ${fmtMB(saved)} freed`;
+      }
+      st.textContent = `Done: ${done} made smaller, ${skip} already small` + (fail ? `, ${fail} could not be changed` : '') + `, ${fmtMB(saved)} freed` + (orph ? `, ${orph} leftover pictures cleared` : '') + '.';
+    } catch (e) {
+      st.textContent = 'Stopped: ' + errText(e) + `. ${fmtMB(saved)} freed so far; tap again to carry on.`; st.classList.add('warn');
+    }
+    shrinking = false; b.disabled = false; after && after();
+  });
+  return box;
 }
 
 function errText(e) { return e ? [e.name, e.message].filter(Boolean).join(': ') || String(e) : 'unknown error'; }
@@ -575,7 +621,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.3';
+const VERSION = '0.4.4';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);

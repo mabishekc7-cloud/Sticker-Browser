@@ -33,8 +33,8 @@ const DB = (() => {
     const rows = [];
     for (const it of items) {
       rows.push({ rec: it.rec,
-        img: { id: it.rec.id, buf: await it.img.arrayBuffer(), type: it.img.type || 'image/png' },
-        th: { id: it.rec.id, buf: await it.th.arrayBuffer(), type: it.th.type || 'image/png' } });
+        img: { id: it.rec.id, buf: await it.img.arrayBuffer(), type: it.img.type || 'image/png', s: it.s ? 1 : 0 },
+        th: { id: it.rec.id, buf: await it.th.arrayBuffer(), type: it.th.type || 'image/png', s: it.s ? 1 : 0 } });
     }
     return new Promise((ok, no) => {
       const t = db.transaction(['rec', 'img', 'th'], 'readwrite');
@@ -77,7 +77,32 @@ const DB = (() => {
       t.oncomplete = ok; t.onerror = () => no(t.error);
     });
   }
+  // Raw row (no Blob conversion), to see whether a picture is already made smaller (s: 1).
+  const raw = (name, key) => req(st(name).get(key));
+  // Replace one stored picture with its smaller copy, in its own small transaction.
+  async function putSmall(name, id, blob) {
+    const row = { id, buf: await blob.arrayBuffer(), type: 'image/png', s: 1 };
+    return new Promise((ok, no) => {
+      const t = db.transaction(name, 'readwrite'); let first = null;
+      t.objectStore(name).put(row).onerror = ev => { first = ev.target.error; };
+      const fail = () => no(first || t.error || Object.assign(new Error('storage full'), { name: 'QuotaExceededError' }));
+      t.oncomplete = ok; t.onerror = fail; t.onabort = fail;
+    });
+  }
+  const keys = name => req(st(name).getAllKeys());
+  // Pictures whose sticker record is gone (left behind by removed packs or stopped imports).
+  async function dropOrphans() {
+    const live = new Set(await keys('rec')); let n = 0;
+    for (const name of ['img', 'th']) {
+      const dead = (await keys(name)).filter(k => !live.has(k)); n += dead.length;
+      for (let i = 0; i < dead.length; i += 50) await new Promise((ok, no) => {
+        const t = db.transaction(name, 'readwrite'); for (const k of dead.slice(i, i + 50)) t.objectStore(name).delete(k);
+        t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error);
+      });
+    }
+    return n;
+  }
   const putPack = p => req(st('packs', 'readwrite').put(p));
   const delPack = id => req(st('packs', 'readwrite').delete(id));
-  return { open, all, get, kvGet, kvSet, putBatch, putRecs, haveImages, deleteIds, putPack, delPack };
+  return { open, all, get, raw, putSmall, dropOrphans, kvGet, kvSet, putBatch, putRecs, haveImages, deleteIds, putPack, delPack };
 })();

@@ -1,7 +1,7 @@
 // App-shell cache only. Sticker images live in IndexedDB and are never fetched.
 // Network first (fresh code whenever online), cache as the offline fallback.
-const CACHE = 'sb-shell-v0.4.3';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'sets.js', 'db.js', 'zip.js', 'manifest.webmanifest',
+const CACHE = 'sb-shell-v0.4.4';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'sets.js', 'db.js', 'shrink.js', 'zip.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE)
