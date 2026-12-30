@@ -5,7 +5,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', imp
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = cb => { let done = false; const f = t => { if (!done) { done = true; cb(t); } }; setTimeout(() => f(performance.now()), 80); return raf(f); };
 }
-const VERSION = '0.1.1', $ = q => document.querySelector(q), O = pdfjs.OPS;
+const VERSION = '0.2.0', $ = q => document.querySelector(q), O = pdfjs.OPS;
 const h = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('pdfRegroup.' + k)) ?? d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem('pdfRegroup.' + k, JSON.stringify(v)); } catch (e) { /* private window */ } } };
 const squash = Layout.squash, clean = s => s.replace(/\s+/g, ' ').trim();
@@ -36,6 +36,23 @@ $('#open').onclick = () => $('#file').click();
 $('#file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) open(f); };
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer.files].find(f => /pdf$/i.test(f.type || f.name)); if (f) open(f); });
+
+/* ----- 1b. the installed app: opens PDFs from Windows, works offline, takes updates only when asked ----- */
+if ('launchQueue' in window) launchQueue.setConsumer(async p => { if (p.files && p.files.length) open(await p.files[0].getFile()); });
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true, inst = $('#inst');
+if (!installed) {
+  if (/iPad|iPhone/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) { inst.textContent = 'To install it as an app: in Safari press Share, then Add to Home Screen.'; inst.hidden = false; }
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); const b = h('button', 'tb', 'Install as an app'); b.onclick = async () => { b.disabled = true; await e.prompt(); inst.hidden = true; }; inst.replaceChildren(b); inst.hidden = false; });
+  addEventListener('appinstalled', () => { inst.textContent = 'Installed. Open it from your Start menu or home screen.'; inst.hidden = false; });
+}
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then(reg => {
+  let asked = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (asked) location.reload(); });
+  const ready = w => { if (!navigator.serviceWorker.controller) return; const use = () => { asked = true; w.postMessage('use-new-version'); };
+    const u = $('#upd'), b = h('button', 'tb', 'Update now'), l = h('button', 'tb', 'Later'); b.onclick = use; l.onclick = () => { u.hidden = true; }; u.replaceChildren('A new version is ready. Your page is remembered; you will pick the PDF again.', b, l); u.hidden = false; };
+  if (reg.waiting) ready(reg.waiting);
+  reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => w.state === 'installed' && ready(w)); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+}).catch(() => {});
 
 /* ----- 2. read a page: its text, its picture, its ruled lines ----- */
 const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
