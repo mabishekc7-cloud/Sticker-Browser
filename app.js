@@ -467,7 +467,7 @@ async function previewImport(file, box) {
     catch (e) {
       try { await loadAll(); buildTree(); } catch (e2) {}
       const kept = S.recs.filter(r => r.pack === m.packId).length;
-      stat.textContent = (isFull(e) ? 'Stopped: Safari\'s storage allowance for this app is full (the iPad itself can still have plenty of room). Go to ⚙ › Storage › Make library smaller, then import again.' : 'Stopped: ' + errText(e) + '.') +
+      stat.textContent = (isFull(e) ? 'Stopped: storage refused (Safari says: ' + errText(e) + '). Go to ⚙ › Storage › Make library smaller, then import again.' : 'Stopped: ' + errText(e) + '.') +
         ` ${kept} of ${m.count} stickers of this pack are saved; import the same ZIP again to add the rest. Library now ${S.recs.length} stickers.`;
       stat.classList.add('warn');
     }
@@ -637,7 +637,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.5';
+const VERSION = '0.4.6';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);
