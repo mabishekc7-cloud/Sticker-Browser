@@ -226,9 +226,10 @@ async function copySel() {
     const data = pngBlob();
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': data })]);
     addRecent(id);
-    toast('Copied ✓  Now tap the Goodnotes page and choose Paste.');
+    const b = await data;
+    toast(`Copied ✓ (${Math.round(b.size / 1024)} KB, v${VERSION})  Now tap the Goodnotes page and choose Paste.`);
   } catch (e) {
-    toast('Copy failed (' + (e && e.name || 'error') + '). Try again, or use ⇪ Share.', true);
+    toast(`Copy failed (${errText(e)}, v${VERSION}). Try again, or press and hold the big picture and choose Copy.`, true);
   }
 }
 async function shareSel() {
@@ -637,7 +638,7 @@ function recOf(r, pack) {
 }
 
 // ---------- boot ----------
-const VERSION = '0.4.6';
+const VERSION = '0.4.7';
 async function loadAll() {
   S.recs = await DB.all('rec');
   S.recs.forEach(prepRec);

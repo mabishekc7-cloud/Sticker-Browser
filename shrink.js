@@ -186,9 +186,11 @@ const Shrink = (() => {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(jb, 0, 0); jb.close && jb.close();
     const im = g.getImageData(0, 0, w, h);
-    const a = (await pixels(new Blob([alphaBuf], { type: 'image/png' }))).px;
-    for (let o = 0; o < im.data.length; o += 4) im.data[o + 3] = a[o];
-    g.putImageData(im, 0, 0);
+    try {
+      const a = (await pixels(new Blob([alphaBuf], { type: 'image/png' }))).px;
+      for (let o = 0; o < im.data.length; o += 4) im.data[o + 3] = a[o];
+      g.putImageData(im, 0, 0);
+    } catch (e) { console.warn('transparency mask could not be read', e); }
     const out = await toBlob(c, 'image/png'); c.width = c.height = 0; return out;
   }
   return { png, pack, compose, supported, last: () => last, LIMIT };
